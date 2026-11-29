@@ -301,8 +301,6 @@ pub async fn get_thumbnail_bytes(
     use base64::{engine::general_purpose::STANDARD, Engine};
     use std::path::{Path, PathBuf};
 
-    const MAX_BYTES: usize = 1_500_000;
-
     fn is_webp(data: &[u8]) -> bool {
         data.len() >= 12 && data.starts_with(b"RIFF") && &data[8..12] == b"WEBP"
     }
@@ -312,7 +310,7 @@ pub async fn get_thumbnail_bytes(
         if !is_webp(&data) {
             return Err(format!("not a webp thumbnail: {}", path.display()));
         }
-        if data.len() > MAX_BYTES {
+        if data.len() > infra::thumbnail_cache::MAX_THUMB_BYTES {
             return Err(format!(
                 "thumbnail too large ({} bytes): {}",
                 data.len(),

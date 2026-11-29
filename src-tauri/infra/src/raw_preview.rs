@@ -41,7 +41,7 @@ fn output_paths(source: &Path, thumb_dir: &str, identity: ThumbnailIdentity) -> 
     let cache_dir = Path::new(thumb_dir);
     let thumbnail = thumbnail_cache::thumbnail_disk_path(cache_dir, source, identity);
     let preview = thumbnail_cache::preview_disk_path(cache_dir, source, identity);
-    let missing = thumbnail.with_extension("no-preview");
+    let missing = thumbnail_cache::failure_marker_path(cache_dir, source, identity);
     OutputPaths {
         thumbnail,
         preview,
@@ -63,7 +63,9 @@ pub fn render_raw(source: &Path, thumb_dir: &str) -> Result<RawRender> {
         });
     }
 
-    if paths.preview.is_file() && paths.thumbnail.is_file() {
+    if thumbnail_cache::valid_cached_webp(&paths.thumbnail, thumbnail_cache::MAX_THUMB_BYTES)
+        && thumbnail_cache::valid_cached_webp(&paths.preview, thumbnail_cache::MAX_THUMB_BYTES)
+    {
         // Cheap container tags only. Callers merge DB EXIF when present.
         return Ok(RawRender {
             thumbnail_path: paths.thumbnail.to_string_lossy().into_owned(),
@@ -101,9 +103,19 @@ pub fn render_raw(source: &Path, thumb_dir: &str) -> Result<RawRender> {
         orient_embedded_jpeg(&jpeg.bytes, container_orientation).map_err(GalleryError::Image)?;
 
     let preview_image = fit_within(image.clone(), PREVIEW_MAX_EDGE);
-    write_webp_atomic(&preview_image, &paths.preview)?;
+    thumbnail_cache::write_webp_capped_atomic(
+        &preview_image,
+        &paths.preview,
+        thumbnail_cache::PREVIEW_WEBP_QUALITY,
+        thumbnail_cache::MAX_THUMB_BYTES,
+    )?;
     let thumbnail = image.thumbnail(512, 512);
-    write_webp_atomic(&thumbnail, &paths.thumbnail)?;
+    thumbnail_cache::write_webp_capped_atomic(
+        &thumbnail,
+        &paths.thumbnail,
+        thumbnail_cache::THUMB_WEBP_QUALITY,
+        thumbnail_cache::MAX_THUMB_BYTES,
+    )?;
     if let Err(err) = thumbnail_cache::remove_other_identity_files(&paths.thumbnail) {
         log::warn!(
             "Could not remove stale RAW thumbnails beside {}: {err}",
@@ -131,43 +143,6 @@ fn fit_within(image: image::DynamicImage, max_edge: u32) -> image::DynamicImage 
         return image;
     }
     image.thumbnail(max_edge, max_edge)
-}
-
-fn write_webp_atomic(image: &image::DynamicImage, dest: &Path) -> Result<()> {
-    let parent = dest.parent().ok_or_else(|| {
-        GalleryError::InvalidPath(format!("thumbnail path has no parent: {}", dest.display()))
-    })?;
-    std::fs::create_dir_all(parent)?;
-    let file_name = dest
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("thumb.webp");
-    let unique = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_nanos())
-        .unwrap_or(0);
-    let tmp = parent.join(format!(".{file_name}.{}.{unique}.tmp", std::process::id()));
-    if let Err(err) = image.save_with_format(&tmp, image::ImageFormat::WebP) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(GalleryError::Image(err.to_string()));
-    }
-    if let Err(err) = rename_overwrite(&tmp, dest) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(GalleryError::Io(err));
-    }
-    Ok(())
-}
-
-fn rename_overwrite(from: &Path, to: &Path) -> std::io::Result<()> {
-    if let Err(err) = std::fs::rename(from, to) {
-        if to.exists() {
-            std::fs::remove_file(to)?;
-            std::fs::rename(from, to)?;
-        } else {
-            return Err(err);
-        }
-    }
-    Ok(())
 }
 
 /// Largest baseline or progressive JPEG embedded in `data`.

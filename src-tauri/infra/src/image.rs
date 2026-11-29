@@ -79,58 +79,86 @@ impl RayonImageProcessor {
             mtime_secs: metadata.modified,
             size: metadata.size,
         };
-        let output_path =
-            thumbnail_cache::thumbnail_disk_path(Path::new(thumbnail_dir), file_path, identity);
-        if output_path.is_file() {
+        let cache_dir = Path::new(thumbnail_dir);
+        let output_path = thumbnail_cache::thumbnail_disk_path(cache_dir, file_path, identity);
+        let marker_path = thumbnail_cache::failure_marker_path(cache_dir, file_path, identity);
+        if marker_path.is_file() {
+            // A previous pass proved this file cannot be decoded. The marker
+            // is identity-scoped, so an edit retries while repeat scans skip.
             return Ok(PhotoMetadata {
                 metadata,
                 path: source_path,
-                thumbnail_path: output_path.to_string_lossy().into_owned(),
+                thumbnail_path: marker_path.to_string_lossy().into_owned(),
                 sidecar_path: None,
                 preview_path: None,
                 exif: Some(exif),
                 is_raw: false,
             });
         }
+        if output_path.is_file() {
+            if thumbnail_cache::valid_cached_webp(&output_path, thumbnail_cache::MAX_THUMB_BYTES) {
+                return Ok(PhotoMetadata {
+                    metadata,
+                    path: source_path,
+                    thumbnail_path: output_path.to_string_lossy().into_owned(),
+                    sidecar_path: None,
+                    preview_path: None,
+                    exif: Some(exif),
+                    is_raw: false,
+                });
+            }
+            // Lossless-era leftover or non-WebP bytes: drop and re-encode lossy.
+            let _ = std::fs::remove_file(&output_path);
+        }
 
         // Decode off the async executor. The output path is already unique to
         // this source path and identity, so two folders cannot overwrite it.
         // Concurrency is bounded by the scheduler; no per-job thread priority.
+        // Deterministic decode failures record a marker and return an empty
+        // thumbnail (never the source path); transient errors propagate.
         let path = file_path.to_path_buf();
+        let output_for_task = output_path.clone();
         let output_path_result = run_decode(move || {
+            let output_path = output_for_task;
             let thumbnail = match open_oriented_thumbnail(&path, THUMB_MAX_EDGE) {
                 Ok(img) => img,
                 Err(e) => {
-                    log::warn!(
-                        "Failed to open image {}: {}. Falling back to original.",
-                        path.display(),
-                        e
-                    );
+                    log::warn!("Failed to open image {}: {e}", path.display());
+                    let marker = output_path.with_extension("no-preview");
+                    if let Some(parent) = marker.parent() {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
+                    let _ = std::fs::File::create(&marker);
+                    let _ = std::fs::remove_file(&output_path);
                     return Ok::<Option<PathBuf>, GalleryError>(None);
                 }
             };
 
-            write_webp_atomic(&thumbnail, &output_path)?;
+            thumbnail_cache::write_webp_capped_atomic(
+                &thumbnail,
+                &output_path,
+                thumbnail_cache::THUMB_WEBP_QUALITY,
+                thumbnail_cache::MAX_THUMB_BYTES,
+            )?;
             if let Err(err) = thumbnail_cache::remove_other_identity_files(&output_path) {
                 log::warn!(
                     "Could not remove stale thumbnails beside {}: {err}",
                     output_path.display()
                 );
             }
+            let _ = std::fs::remove_file(output_path.with_extension("no-preview"));
             Ok::<Option<PathBuf>, GalleryError>(Some(output_path))
         })
-        .await;
+        .await?;
 
         let thumbnail_path = match output_path_result {
-            Ok(Some(path)) => path.to_string_lossy().into_owned(),
-            Ok(None) => source_path.clone(),
-            Err(err) => {
-                log::warn!(
-                    "Failed to write thumbnail for {}: {err}. Serving the original.",
-                    file_path.display()
-                );
-                source_path.clone()
-            }
+            Some(path) => path.to_string_lossy().into_owned(),
+            // Deterministic decode failure recorded a marker: durable,
+            // non-retrying sentinel (never the source path).
+            None => output_path
+                .with_extension("no-preview")
+                .to_string_lossy()
+                .into_owned(),
         };
 
         Ok(PhotoMetadata {
@@ -208,16 +236,22 @@ const THUMB_MAX_EDGE: u32 = 512;
 pub async fn ensure_decoded_preview(source: &Path, cache_dir: &Path) -> Result<PathBuf> {
     let identity = ThumbnailIdentity::read(source)?;
     let output = thumbnail_cache::preview_disk_path(cache_dir, source, identity);
-    if output.is_file() {
+    if thumbnail_cache::valid_cached_webp(&output, thumbnail_cache::MAX_THUMB_BYTES) {
         return Ok(output);
     }
+    let _ = std::fs::remove_file(&output);
 
     let source = source.to_path_buf();
     let output_for_task = output.clone();
     tokio::task::spawn_blocking(move || {
         let image = open_oriented(&source).map_err(GalleryError::Image)?;
         let preview = fit_within(image, PREVIEW_MAX_EDGE);
-        write_webp_atomic(&preview, &output_for_task)?;
+        thumbnail_cache::write_webp_capped_atomic(
+            &preview,
+            &output_for_task,
+            thumbnail_cache::PREVIEW_WEBP_QUALITY,
+            thumbnail_cache::MAX_THUMB_BYTES,
+        )?;
         if let Err(err) = thumbnail_cache::remove_other_identity_files(&output_for_task) {
             log::warn!(
                 "Could not remove stale previews beside {}: {err}",
@@ -336,43 +370,6 @@ fn fit_within(image: image::DynamicImage, max_edge: u32) -> image::DynamicImage 
         return image;
     }
     image.thumbnail(max_edge, max_edge)
-}
-
-fn write_webp_atomic(image: &image::DynamicImage, dest: &Path) -> Result<()> {
-    let parent = dest.parent().ok_or_else(|| {
-        GalleryError::InvalidPath(format!("thumbnail path has no parent: {}", dest.display()))
-    })?;
-    std::fs::create_dir_all(parent)?;
-    let file_name = dest
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("thumb.webp");
-    let unique = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_nanos())
-        .unwrap_or(0);
-    let tmp = parent.join(format!(".{file_name}.{}.{unique}.tmp", std::process::id()));
-    if let Err(err) = image.save_with_format(&tmp, image::ImageFormat::WebP) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(GalleryError::Image(err.to_string()));
-    }
-    if let Err(err) = rename_overwrite(&tmp, dest) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(GalleryError::Io(err));
-    }
-    Ok(())
-}
-
-fn rename_overwrite(from: &Path, to: &Path) -> std::io::Result<()> {
-    if let Err(err) = std::fs::rename(from, to) {
-        if to.exists() {
-            std::fs::remove_file(to)?;
-            std::fs::rename(from, to)?;
-        } else {
-            return Err(err);
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -748,5 +745,198 @@ mod tests {
         assert_eq!(&bytes[8..12], b"WEBP");
         let decoded = image::load_from_memory(&bytes).unwrap();
         assert!(decoded.width() <= 512 && decoded.height() <= 512);
+    }
+
+    fn noisy_image(width: u32, height: u32) -> image::DynamicImage {
+        let mut img = image::RgbImage::new(width, height);
+        for (x, y, pixel) in img.enumerate_pixels_mut() {
+            // Deterministic high-entropy pattern: worst case for the encoder.
+            let r = ((x * 73 + y * 149) % 256) as u8;
+            let g = ((x * 131 + y * 57 + 89) % 256) as u8;
+            let b = ((x * 37 + y * 211 + 171) % 256) as u8;
+            *pixel = image::Rgb([r, g, b]);
+        }
+        image::DynamicImage::ImageRgb8(img)
+    }
+
+    #[test]
+    fn lossy_noisy_images_stay_under_the_serve_cap() {
+        let root = tempfile::tempdir().unwrap();
+        for (edge, quality) in [
+            (512u32, thumbnail_cache::THUMB_WEBP_QUALITY),
+            (2048u32, thumbnail_cache::PREVIEW_WEBP_QUALITY),
+        ] {
+            let dest = root.path().join(format!("noisy-{edge}.webp"));
+            // Production path: capped writer guarantees the serve cap even
+            // for adversarial input via quality ladder + downscale fallback.
+            thumbnail_cache::write_webp_capped_atomic(
+                &noisy_image(edge, edge),
+                &dest,
+                quality,
+                thumbnail_cache::MAX_THUMB_BYTES,
+            )
+            .unwrap();
+            let bytes = std::fs::read(&dest).unwrap();
+            assert_eq!(&bytes[0..4], b"RIFF");
+            assert_eq!(&bytes[8..12], b"WEBP");
+            assert!(
+                bytes.len() < thumbnail_cache::MAX_THUMB_BYTES,
+                "{edge}px noisy webp is {} bytes, over the serve cap",
+                bytes.len()
+            );
+            assert!(thumbnail_cache::valid_cached_webp(
+                &dest,
+                thumbnail_cache::MAX_THUMB_BYTES
+            ));
+            let decoded = image::load_from_memory(&bytes).unwrap();
+            if edge <= 512 {
+                // Thumbnails always fit at full size, even for noise.
+                assert_eq!(decoded.dimensions(), (edge, edge));
+            } else {
+                // Adversarial 2048px noise may use the downscale fallback;
+                // the cap is the guarantee, full size is best-effort.
+                assert!(decoded.width() <= edge && decoded.height() <= edge);
+            }
+        }
+    }
+
+    #[test]
+    fn photo_like_gradient_keeps_full_preview_size() {
+        // Smooth gradients stand in for real photos, which pass first try.
+        let root = tempfile::tempdir().unwrap();
+        let mut img = image::RgbImage::new(2048, 1536);
+        for (x, y, pixel) in img.enumerate_pixels_mut() {
+            let v = (((x + y) * 255 / (2048 + 1536)) % 256) as u8;
+            *pixel = image::Rgb([v, v.saturating_add(10), v.saturating_add(20)]);
+        }
+        let dest = root.path().join("gradient.webp");
+        thumbnail_cache::write_webp_capped_atomic(
+            &image::DynamicImage::ImageRgb8(img),
+            &dest,
+            thumbnail_cache::PREVIEW_WEBP_QUALITY,
+            thumbnail_cache::MAX_THUMB_BYTES,
+        )
+        .unwrap();
+        let bytes = std::fs::read(&dest).unwrap();
+        assert!(
+            bytes.len() < thumbnail_cache::MAX_THUMB_BYTES,
+            "gradient preview is {} bytes",
+            bytes.len()
+        );
+        let decoded = image::load_from_memory(&bytes).unwrap();
+        assert_eq!(decoded.dimensions(), (2048, 1536));
+    }
+
+    #[test]
+    fn valid_cached_webp_rejects_missing_non_webp_and_oversized() {
+        let root = tempfile::tempdir().unwrap();
+        let missing = root.path().join("missing.webp");
+        assert!(!thumbnail_cache::valid_cached_webp(
+            &missing,
+            thumbnail_cache::MAX_THUMB_BYTES
+        ));
+
+        let text = root.path().join("note.webp");
+        std::fs::write(&text, b"not a webp at all........").unwrap();
+        assert!(!thumbnail_cache::valid_cached_webp(
+            &text,
+            thumbnail_cache::MAX_THUMB_BYTES
+        ));
+
+        let big = root.path().join("big.webp");
+        let mut data = vec![0u8; thumbnail_cache::MAX_THUMB_BYTES + 1];
+        data[0..4].copy_from_slice(b"RIFF");
+        data[8..12].copy_from_slice(b"WEBP");
+        std::fs::write(&big, &data).unwrap();
+        assert!(!thumbnail_cache::valid_cached_webp(
+            &big,
+            thumbnail_cache::MAX_THUMB_BYTES
+        ));
+    }
+
+    fn count_markers(dir: &Path) -> usize {
+        let mut found = 0;
+        let mut stack = vec![dir.to_path_buf()];
+        while let Some(current) = stack.pop() {
+            let Ok(entries) = std::fs::read_dir(&current) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path.extension().and_then(|ext| ext.to_str()) == Some("no-preview") {
+                    found += 1;
+                }
+            }
+        }
+        found
+    }
+
+    #[tokio::test]
+    async fn corrupt_file_records_marker_and_skips_redecode() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = root.path().join("cache");
+        let cache_dir = cache.to_str().unwrap().to_string();
+        let source = root.path().join("broken.jpg");
+        std::fs::write(&source, b"this is not an image at all").unwrap();
+
+        let processor = RayonImageProcessor::new();
+        let first = processor.convert_image(&source, &cache_dir).await.unwrap();
+        assert!(
+            first.thumbnail_path.ends_with(".no-preview"),
+            "corrupt file must record a marker, got {}",
+            first.thumbnail_path
+        );
+        assert!(Path::new(&first.thumbnail_path).is_file());
+        assert_eq!(webp_files(&cache).len(), 0);
+        assert_eq!(count_markers(&cache), 1);
+
+        // Second pass hits the marker: same sentinel, no new decode, no dupes.
+        let second = processor.convert_image(&source, &cache_dir).await.unwrap();
+        assert_eq!(second.thumbnail_path, first.thumbnail_path);
+        assert_eq!(count_markers(&cache), 1);
+        assert_eq!(webp_files(&cache).len(), 0);
+    }
+
+    #[tokio::test]
+    async fn edited_after_failure_retries_and_cleans_marker() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = root.path().join("cache");
+        let cache_dir = cache.to_str().unwrap().to_string();
+        let source = root.path().join("flaky.jpg");
+        std::fs::write(&source, b"garbage bytes, not an image").unwrap();
+
+        let processor = RayonImageProcessor::new();
+        let failed = processor.convert_image(&source, &cache_dir).await.unwrap();
+        assert!(failed.thumbnail_path.ends_with(".no-preview"));
+        assert_eq!(count_markers(&cache), 1);
+
+        // Replacing the file changes the identity (size), so the next pass
+        // must decode instead of trusting the old marker.
+        write_solid(&source, [0, 0, 255], 24);
+        let mut file = File::options().write(true).open(&source).unwrap();
+        file.set_modified(SystemTime::now() + Duration::from_secs(180))
+            .unwrap();
+        file.flush().unwrap();
+        drop(file);
+
+        let fixed = processor.convert_image(&source, &cache_dir).await.unwrap();
+        assert!(
+            fixed.thumbnail_path.ends_with(".webp"),
+            "edited file must decode, got {}",
+            fixed.thumbnail_path
+        );
+        assert!(thumbnail_cache::valid_cached_webp(
+            Path::new(&fixed.thumbnail_path),
+            thumbnail_cache::MAX_THUMB_BYTES
+        ));
+        assert!(closer_to(Path::new(&fixed.thumbnail_path), [0, 0, 255]));
+        assert_eq!(
+            count_markers(&cache),
+            0,
+            "successful decode must remove the failure marker"
+        );
+        assert_eq!(webp_files(&cache).len(), 1);
     }
 }

@@ -251,10 +251,151 @@ pub fn purge_obsolete_thumbnails(cache_dir: &Path) -> std::io::Result<PurgeStats
     Ok(stats)
 }
 
-/// Delete other `{path_key}_*.webp` files next to `current`.
+/// Cap for cached WebP bytes served to the webview. Full originals must never
+/// be base64-encoded into the page; oversized cache files are regenerated
+/// lossy instead of served.
+pub const MAX_THUMB_BYTES: usize = 1_500_000;
+
+/// Lossy WebP quality for grid thumbnails and viewer previews. The `image`
+/// crate's WebP encoder is lossless-only, so encoding goes through the `webp`
+/// (libwebp) crate, which infra already depends on.
+pub const THUMB_WEBP_QUALITY: f32 = 82.0;
+pub const PREVIEW_WEBP_QUALITY: f32 = 82.0;
+
+/// Atomic lossy WebP write shared by thumbnails and previews.
 ///
-/// An edit changes mtime or size and therefore the filename. The previous
-/// file would otherwise stay in the shard forever.
+/// Writes to a dot-tmp file beside `dest` and renames over it, so readers
+/// never see a partial file. Creates parent directories as needed.
+pub fn write_webp_lossy_atomic(
+    image: &image::DynamicImage,
+    dest: &Path,
+    quality: f32,
+) -> gallery_core::models::Result<()> {
+    use gallery_core::models::GalleryError;
+    let rgb = image.to_rgb8();
+    let (width, height) = (rgb.width(), rgb.height());
+    let bytes = webp::Encoder::from_rgb(&rgb, width, height).encode(quality);
+    write_bytes_atomic(&bytes, dest)
+        .map_err(|_| GalleryError::Image(format!("failed to write {}", dest.display())))
+}
+
+/// Capped variant: guarantees the stored file fits `max_bytes`.
+///
+/// Lossy WebP at a fixed quality cannot promise a size for adversarial
+/// input (high-entropy noise), so this walks a quality ladder and, once,
+/// a 3/4-edge downscale before giving up. Real photos pass on the first
+/// attempt; only pathological input iterates. Callers treat exhaustion as
+/// transient and retry later — never as a deterministic failure marker.
+pub fn write_webp_capped_atomic(
+    image: &image::DynamicImage,
+    dest: &Path,
+    start_quality: f32,
+    max_bytes: usize,
+) -> gallery_core::models::Result<()> {
+    use gallery_core::models::GalleryError;
+    use image::GenericImageView;
+    let mut current = image.clone();
+    for _ in 0..2 {
+        for quality in [start_quality, 75.0, 68.0, 60.0] {
+            let rgb = current.to_rgb8();
+            let bytes = webp::Encoder::from_rgb(&rgb, rgb.width(), rgb.height()).encode(quality);
+            if bytes.len() <= max_bytes {
+                return write_bytes_atomic(&bytes, dest).map_err(|_| {
+                    GalleryError::Image(format!("failed to write {}", dest.display()))
+                });
+            }
+        }
+        let (width, height) = current.dimensions();
+        let (next_w, next_h) = (width * 3 / 4, height * 3 / 4);
+        if next_w < 64 || next_h < 64 {
+            break;
+        }
+        current = current.thumbnail(next_w, next_h);
+    }
+    Err(GalleryError::Image(format!(
+        "could not fit {} under {max_bytes} bytes",
+        dest.display()
+    )))
+}
+
+fn write_bytes_atomic(bytes: &[u8], dest: &Path) -> std::io::Result<()> {
+    let parent = dest.parent().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("thumbnail path has no parent: {}", dest.display()),
+        )
+    })?;
+    std::fs::create_dir_all(parent)?;
+    let file_name = dest
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("thumb.webp");
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let tmp = parent.join(format!(".{file_name}.{}.{unique}.tmp", std::process::id()));
+    if let Err(err) = std::fs::write(&tmp, bytes) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err);
+    }
+    if let Err(err) = rename_overwrite(&tmp, dest) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err);
+    }
+    Ok(())
+}
+
+fn rename_overwrite(from: &Path, to: &Path) -> std::io::Result<()> {
+    if let Err(err) = std::fs::rename(from, to) {
+        if to.exists() {
+            std::fs::remove_file(to)?;
+            std::fs::rename(from, to)?;
+        } else {
+            return Err(err);
+        }
+    }
+    Ok(())
+}
+
+/// True when `path` is a decodable-size WebP worth reusing.
+///
+/// Rejects missing files, non-WebP bytes (e.g. a stale original left by the
+/// old failure fallback), and files over `max_bytes` (lossless-era leftovers).
+/// Callers regenerate instead of serving or trusting such files.
+pub fn valid_cached_webp(path: &Path, max_bytes: usize) -> bool {
+    let Ok(data) = std::fs::read(path) else {
+        return false;
+    };
+    if data.len() > max_bytes {
+        return false;
+    }
+    is_webp(&data)
+}
+
+fn is_webp(data: &[u8]) -> bool {
+    data.len() >= 12 && data.starts_with(b"RIFF") && &data[8..12] == b"WEBP"
+}
+
+/// Identity-scoped durable failure marker for deterministic decode failures.
+///
+/// Lives beside the thumbnail (`<stem>.no-preview`) so an edit — which
+/// changes the identity and therefore the filename — naturally retries, while
+/// repeat scans of the same broken file skip the decode. Never written for
+/// cancellation, permission, transient IO, or disk-write failures.
+pub fn failure_marker_path(
+    cache_dir: &Path,
+    source: &Path,
+    identity: ThumbnailIdentity,
+) -> PathBuf {
+    thumbnail_disk_path(cache_dir, source, identity).with_extension("no-preview")
+}
+
+/// Delete other `{path_key}_*` cache files next to `current`.
+///
+/// An edit changes mtime/size and therefore the filename. Both `*.webp` and
+/// `*.no-preview` files from older identities would otherwise stay in the
+/// shard forever.
 pub(crate) fn remove_other_identity_files(current: &Path) -> std::io::Result<u64> {
     let Some(name) = current.file_name().and_then(|value| value.to_str()) else {
         return Ok(0);
@@ -285,7 +426,12 @@ pub(crate) fn remove_other_identity_files(current: &Path) -> std::io::Result<u64
         let Some(other) = path.file_name().and_then(|value| value.to_str()) else {
             continue;
         };
-        if !other.starts_with(prefix) || !other.ends_with(".webp") || !path.is_file() {
+        if !other.starts_with(prefix) || !path.is_file() {
+            continue;
+        }
+        let is_webp_file = other.ends_with(".webp");
+        let is_marker_file = other.ends_with(".no-preview");
+        if !is_webp_file && !is_marker_file {
             continue;
         }
         if let Err(err) = std::fs::remove_file(&path) {

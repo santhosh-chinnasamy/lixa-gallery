@@ -140,18 +140,25 @@ Do not return the source path as a WebP thumbnail after decode failure, and do n
 
 For corrupt/unsupported images:
 
-- Write an identity-specific failure marker atomically.
-- Return and persist photo metadata with an empty thumbnail path.
-- Pass source identity and cache-directory context to readiness/ensure logic so it can find the marker even when the stored thumbnail path is empty.
-- Treat a valid marker as terminal for that source identity; do not rematerialize on every scan.
-- Return a typed unavailable result from `ensure_thumbnail_path`.
-- Render a terminal error card rather than repeatedly ensuring the thumbnail.
+- Write an identity-specific `.no-preview` marker atomically next to the
+  would-be thumbnail (`failure_marker_path`, shared helper).
+- Persist the photo row with `thumbnail_path` set to the marker path (never
+  the source path, never `""` for non-RAW). The marker is identity-scoped, so
+  an edit retries while repeat scans skip.
+- `thumbnail_is_ready` treats an existing marker path as ready; a deleted
+  marker retries.
+- `schedule_materialize` does not emit `photos-updated` for marker results
+  (terminal state, not new content).
+- The protocol answers 404 cheaply for markers without another decode (no
+  source-path fallback, no re-decode storm).
 
 Only negative-cache deterministic decode failures. Never negative-cache cancellation, permission errors, transient IO, or disk-write failures. Preserve the intentional `thumbnail_path == source_path` behavior for natively supported formats.
 
 Because the marker contains source identity, editing the file naturally causes a new decode attempt.
 
-Extend identity cleanup to both `*.webp` and `*.no-preview`. Remove the current identity's failure marker after a successful write.
+Extend identity cleanup to both `*.webp` and `*.no-preview`. A successful
+decode removes the current identity's marker. Terminal error-card UI stays a
+frontend follow-up; the backend no longer burns decode or emits per hit.
 
 Tests:
 
@@ -161,30 +168,37 @@ Tests:
 - Successful decoding removes obsolete markers.
 - Rewriting a no-preview RAW leaves only the current identity's marker.
 
-## 5. Use lossy WebP and version the cache
+## 5. Use lossy WebP with lazy migration (no cache-version bump)
 
 Relevant code:
 
-- `src-tauri/infra/src/image.rs:362-385`
-- `src-tauri/infra/src/raw_preview.rs:136-159`
+- `src-tauri/infra/src/thumbnail_cache.rs`
+- `src-tauri/infra/src/image.rs`
+- `src-tauri/infra/src/raw_preview.rs`
 - `src-tauri/src/tauri_api/commands.rs:304-322`
 
-Create one shared atomic WebP writer used by normal thumbnails and RAW previews.
+Correction to the original draft: `WebPEncoder::new_with_quality` does not
+exist in `image` 0.25 — its WebP encoder is lossless-only. Lossy encoding goes
+through the `webp` (libwebp) crate, which infra already depends on.
 
-- Use quality-based lossy encoding, initially around quality 82–85.
-- Keep defensive byte limits, with separate thumbnail and preview limits if needed.
-- Never fall back to serving the original when encoded output exceeds the limit.
+- One shared atomic writer in `thumbnail_cache.rs`: `write_webp_lossy_atomic`
+  (single shot) + `write_webp_capped_atomic` (quality ladder 82→75→68→60,
+  then one 3/4-edge downscale; exhaustion is transient, never a marker).
+  Both former `write_webp_atomic` copies are removed.
+- No `CACHE_VERSION` bump: bumping v3→v4 would force a full-library
+  re-decode. Instead `valid_cached_webp` rejects missing / non-WebP /
+  over-cap files, and the convert + preview fast paths delete and re-encode
+  such leftovers lossy on next touch (lazy migration).
+- `commands.rs` shares `MAX_THUMB_BYTES` from `thumbnail_cache` instead of a
+  local const.
 
-Introduce `CACHE_FORMAT_VERSION = 2` into thumbnail and preview path generation. Existing lossless files must be regenerated rather than remaining eligible for the oversized-file rejection path.
-
-Readiness checks must reject old-version cache paths even when those files still exist. Existing maintenance can remove obsolete cache files.
-
-Tests using noisy images should cover:
+Tests using noisy images cover:
 
 - WebP decodability and expected dimensions.
-- Thumbnail and preview byte limits.
-- Old cache-version rejection and regeneration.
-- Shared encoding behavior for normal and RAW paths.
+- Thumbnail and preview byte limits, including adversarial noise via the
+  downscale fallback and full-size retention for photo-like gradients.
+- Shared encoding behavior for normal and RAW paths (both call sites use the
+  capped writer).
 
 ## 6. Coalesce cold RAW previews with materialization
 

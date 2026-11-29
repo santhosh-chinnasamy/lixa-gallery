@@ -604,7 +604,11 @@ impl GalleryService {
                 .await
             {
                 Ok(metadata) => {
-                    if scheduler.is_current(generation) {
+                    // Failure markers are terminal states, not new content: don't
+                    // re-emit the grid for every protocol hit on a broken file.
+                    if scheduler.is_current(generation)
+                        && !metadata.thumbnail_path.ends_with(".no-preview")
+                    {
                         let _ =
                             events.emit_photos_updated(generation, std::slice::from_ref(&metadata));
                     }
@@ -727,10 +731,17 @@ async fn breathe_for_interactive(scheduler: &ImageWorkScheduler) {
 
 /// True when the stored thumb path is usable for this identity.
 /// Native web formats store the source path as the "thumbnail".
+/// A `.no-preview` marker path counts as ready while the marker file still
+/// exists: the file was proven undecodable, so scans must not requeue it.
+/// Deleting the marker (or editing the source, which changes the identity)
+/// retries the decode.
 fn thumbnail_is_ready(source_path: &str, thumb_path: &str, mtime: i64, size: i64) -> bool {
     if thumb_path.is_empty() {
         // Empty path is a durable "no preview" marker for RAW only.
         return is_raw_path(Path::new(source_path));
+    }
+    if thumb_path.ends_with(".no-preview") {
+        return Path::new(thumb_path).is_file();
     }
     if thumb_path == source_path {
         // svg/webp/gif store the original path; the scan already saw the file.
@@ -757,5 +768,36 @@ mod thumb_ready_tests {
     #[test]
     fn empty_non_raw_is_not_ready() {
         assert!(!thumbnail_is_ready("/pics/a.jpg", "", 1, 2));
+    }
+
+    #[test]
+    fn existing_failure_marker_counts_as_ready() {
+        let dir = std::env::temp_dir().join(format!(
+            "lixa-marker-ready-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let marker = dir.join("abc_1_2.no-preview");
+        std::fs::write(&marker, b"").unwrap();
+        assert!(thumbnail_is_ready(
+            "/pics/a.jpg",
+            marker.to_str().unwrap(),
+            1,
+            2
+        ));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn missing_failure_marker_retries() {
+        assert!(!thumbnail_is_ready(
+            "/pics/a.jpg",
+            "/cache/abc_1_2.no-preview",
+            1,
+            2
+        ));
     }
 }
