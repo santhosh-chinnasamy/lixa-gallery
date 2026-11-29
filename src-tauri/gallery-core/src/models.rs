@@ -11,6 +11,8 @@ pub enum GalleryError {
     InvalidPath(String),
     #[error("Image processing error: {0}")]
     Image(String),
+    #[error("cancelled")]
+    Cancelled,
     #[error("Unknown error: {0}")]
     Unknown(String),
 }

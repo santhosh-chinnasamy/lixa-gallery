@@ -26,7 +26,26 @@ use std::time::{Duration, Instant};
 use tokio::sync::{oneshot, Mutex, Notify};
 
 type JobFuture = Pin<Box<dyn Future<Output = Result<PhotoMetadata>> + Send>>;
-type Reply = oneshot::Sender<std::result::Result<PhotoMetadata, String>>;
+type Reply = oneshot::Sender<std::result::Result<PhotoMetadata, JobError>>;
+
+/// Internal scheduler outcome. Cloneable so successful decodes and terminal
+/// failures can fan out to every coalesced waiter.
+#[derive(Debug, Clone)]
+enum JobError {
+    Cancelled,
+    Panicked,
+    Failed(String),
+}
+
+impl JobError {
+    fn into_gallery(self) -> GalleryError {
+        match self {
+            JobError::Cancelled => GalleryError::Cancelled,
+            JobError::Panicked => GalleryError::Unknown("image job panicked".to_string()),
+            JobError::Failed(message) => GalleryError::Unknown(message),
+        }
+    }
+}
 
 struct Job {
     key: WorkKey,
@@ -43,10 +62,11 @@ struct State {
     /// Keys queued or running → current priority.
     active: HashMap<WorkKey, WorkPriority>,
     waiters: HashMap<WorkKey, Vec<Reply>>,
-    /// In-flight jobs whose generation is still current. This is the admission cap.
+    /// In-flight jobs whose generation is still current.
     running_current: usize,
-    /// In-flight jobs from older folders. They keep decoding but do not block
-    /// admission of the current generation.
+    /// In-flight jobs from older folders. They keep decoding to populate the
+    /// cache but count against `max_workers` together with `running_current`:
+    /// `live = running_current + running_stale <= max_workers`.
     running_stale: usize,
     /// Current-generation background jobs. Not a reservation against visible work.
     running_background: usize,
@@ -110,11 +130,19 @@ impl ImageWorkScheduler {
         self.inner.state.lock().await.workers_started
     }
 
+    /// Live decode bodies: current + stale. Invariant: `<= max_workers`.
+    pub async fn live_bodies(&self) -> usize {
+        let state = self.inner.state.lock().await;
+        live_bodies(&state)
+    }
+
     /// Bump the generation and cancel **queued** work from a previous folder.
     ///
-    /// In-flight jobs stay coalesce targets until they finish, but they stop
-    /// counting against [`Self::max_workers`] so the new folder is admitted
-    /// immediately. Worker tasks are not spawned past the cap.
+    /// In-flight jobs stay coalesce targets until they finish and keep counting
+    /// against [`Self::max_workers`] together with current work, so
+    /// `live = running_current + running_stale <= max_workers`. Queued backlog
+    /// from the old folder is dropped so the new folder is admitted as soon as
+    /// running bodies free slots. Worker tasks are not spawned past the cap.
     /// Callers gate UI emits with [`Self::is_current`].
     pub async fn begin_generation(&self) -> u64 {
         let mut state = self.inner.state.lock().await;
@@ -128,7 +156,7 @@ impl ImageWorkScheduler {
             state.active.remove(&key);
             if let Some(waiters) = state.waiters.remove(&key) {
                 for waiter in waiters {
-                    let _ = waiter.send(Err("cancelled".to_string()));
+                    let _ = waiter.send(Err(JobError::Cancelled));
                 }
             }
         }
@@ -190,8 +218,10 @@ impl ImageWorkScheduler {
     /// and this future waits for that result. Successful decodes fan out `Ok`
     /// to every waiter (including ones that attached under an older generation)
     /// so URI-protocol callers are not stuck with a cached 404. Returns
-    /// cancelled when this submit's generation is already stale before enqueue,
-    /// or when a queued job is drained by [`Self::begin_generation`].
+    /// [`GalleryError::Cancelled`] when this submit's generation is already
+    /// stale before enqueue, or when a queued job is drained by
+    /// [`Self::begin_generation`]. `work` is constructed outside the scheduler
+    /// lock so a panicking constructor cannot poison `active`/`waiters`.
     pub async fn run<F, Fut>(
         &self,
         priority: WorkPriority,
@@ -204,8 +234,24 @@ impl ImageWorkScheduler {
         Fut: Future<Output = Result<PhotoMetadata>> + Send + 'static,
     {
         if !self.is_current(generation) {
-            return Err(cancelled());
+            return Err(GalleryError::Cancelled);
         }
+
+        // Construction happens before any scheduler state is touched. A panic
+        // here never inserts `active`/`waiters`, so the key stays retryable.
+        // `AssertUnwindSafe` is required because `F` is only `Send`; the future
+        // itself is still only polled inside the worker.
+        let future = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)) {
+            Ok(fut) => fut,
+            Err(_) => {
+                return Err(GalleryError::Unknown("image job panicked".to_string()));
+            }
+        };
+        let boxed: JobFuture = Box::pin(async move {
+            // Await the user future directly; poll-time panics are handled in
+            // the worker via `catch_unwind`.
+            future.await
+        });
 
         let (tx, rx) = oneshot::channel();
         {
@@ -213,9 +259,12 @@ impl ImageWorkScheduler {
             // Re-check under the lock. A folder switch can land between the
             // early return above and this enqueue.
             if self.inner.generation.load(Ordering::SeqCst) != generation {
-                return Err(cancelled());
+                return Err(GalleryError::Cancelled);
             }
             if state.active.contains_key(&key) {
+                // `boxed` is dropped here: a coalesced waiter never polls its
+                // own closure. Construction must therefore stay side-effect-free.
+                drop(boxed);
                 if priority == WorkPriority::Interactive {
                     if let Some(existing) = state.active.get_mut(&key) {
                         if *existing == WorkPriority::Background {
@@ -238,7 +287,7 @@ impl ImageWorkScheduler {
                     key,
                     priority,
                     generation,
-                    work: Box::pin(work()),
+                    work: boxed,
                 };
                 match priority {
                     WorkPriority::Interactive => state.interactive.push_back(job),
@@ -251,9 +300,8 @@ impl ImageWorkScheduler {
 
         match rx.await {
             Ok(Ok(photo)) => Ok(photo),
-            Ok(Err(message)) if message == "cancelled" => Err(cancelled()),
-            Ok(Err(message)) => Err(GalleryError::Unknown(message)),
-            Err(_) => Err(cancelled()),
+            Ok(Err(job_err)) => Err(job_err.into_gallery()),
+            Err(_) => Err(GalleryError::Cancelled),
         }
     }
 
@@ -272,15 +320,15 @@ fn interactive_busy(state: &State) -> bool {
     !state.interactive.is_empty() || state.running_current > state.running_background
 }
 
-fn cancelled() -> GalleryError {
-    GalleryError::Unknown("cancelled".to_string())
+fn live_bodies(state: &State) -> usize {
+    state.running_current.saturating_add(state.running_stale)
 }
 
 fn cancel_unstarted(state: &mut State, job: Job) {
     state.active.remove(&job.key);
     if let Some(waiters) = state.waiters.remove(&job.key) {
         for waiter in waiters {
-            let _ = waiter.send(Err("cancelled".to_string()));
+            let _ = waiter.send(Err(JobError::Cancelled));
         }
     }
 }
@@ -304,9 +352,11 @@ fn claim_job(state: &mut State, inner: &Inner) -> Option<Job> {
         cancel_unstarted(state, job);
     }
 
-    // Visible work may use every current-generation slot. A background job
-    // already running keeps its one slot; a new one waits until visible is idle.
-    if !state.interactive.is_empty() && state.running_current < inner.max_workers {
+    // Visible work may use every slot while live bodies stay within the cap.
+    // A background job already running keeps its one slot; a new one waits
+    // until visible is idle. Stale bodies count against the same cap so rapid
+    // folder switches cannot oversubscribe decode: `live <= max_workers`.
+    if !state.interactive.is_empty() && live_bodies(state) < inner.max_workers {
         let job = state.interactive.pop_front().expect("interactive");
         state.running_current += 1;
         return Some(job);
@@ -318,7 +368,7 @@ fn claim_job(state: &mut State, inner: &Inner) -> Option<Job> {
     let visible_idle = state.interactive.is_empty() && interactive_running == 0;
     if visible_idle
         && state.running_background < inner.max_background
-        && state.running_current < inner.max_workers
+        && live_bodies(state) < inner.max_workers
         && !state.background.is_empty()
     {
         let job = state.background.pop_front().expect("background");
@@ -334,7 +384,7 @@ async fn settle_job(
     generation: u64,
     is_background: bool,
     key: WorkKey,
-    outcome: std::result::Result<PhotoMetadata, String>,
+    outcome: std::result::Result<PhotoMetadata, JobError>,
 ) {
     let mut state = inner.state.lock().await;
     if generation == inner.generation.load(Ordering::SeqCst) {
@@ -368,9 +418,11 @@ async fn worker_loop(inner: Arc<Inner>) {
             }
         };
 
-        // Detach the decode from the worker task. Otherwise a stale in-flight
-        // body holds the only tasks `ensure_workers` is allowed to spawn, and
-        // the new folder waits even though it does not count against the cap.
+        // Detach the decode from the worker task so one blocked body cannot
+        // hold the dispatcher. Admission is still bounded by `live <=
+        // max_workers` in `claim_job`, so detached bodies cannot oversubscribe
+        // decode; a new folder waits at most for already-running bodies, never
+        // for the old queued backlog.
         let inner_job = inner.clone();
         tokio::spawn(async move {
             let generation = job.generation;
@@ -384,7 +436,7 @@ async fn worker_loop(inner: Arc<Inner>) {
                     generation,
                     is_background,
                     key,
-                    Err("cancelled".to_string()),
+                    Err(JobError::Cancelled),
                 )
                 .await;
                 inner_job.notify.notify_waiters();
@@ -392,7 +444,7 @@ async fn worker_loop(inner: Arc<Inner>) {
             }
             let outcome = match std::panic::AssertUnwindSafe(job.work).catch_unwind().await {
                 Ok(Ok(photo)) => Ok(photo),
-                Ok(Err(err)) => Err(err.to_string()),
+                Ok(Err(err)) => Err(JobError::Failed(err.to_string())),
                 Err(_) => {
                     // A panicking decode must not keep the admission slot or
                     // strand coalesced waiters: release both, then let callers
@@ -402,7 +454,7 @@ async fn worker_loop(inner: Arc<Inner>) {
                         "Image work panicked for {}; releasing its slot and waiters",
                         key.path
                     );
-                    Err("image job panicked".to_string())
+                    Err(JobError::Panicked)
                 }
             };
             settle_job(&inner_job, generation, is_background, key, outcome).await;
@@ -592,7 +644,48 @@ mod tests {
             )
             .await
             .unwrap_err();
-        assert!(err.to_string().contains("cancelled"));
+        assert!(
+            matches!(err, crate::models::GalleryError::Cancelled),
+            "stale submit must be typed Cancelled, got {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn construction_panic_does_not_poison_key() {
+        let sched = ImageWorkScheduler::with_limits(2, 1);
+        let gen = sched.begin_generation().await;
+
+        let err = sched
+            .run(
+                WorkPriority::Interactive,
+                WorkKey::materialize("/ctor-panic.jpg", 1, 1),
+                gen,
+                || -> std::pin::Pin<Box<dyn std::future::Future<Output = crate::models::Result<crate::models::PhotoMetadata>> + Send>> {
+                    panic!("constructor exploded");
+                },
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            !matches!(err, crate::models::GalleryError::Cancelled),
+            "construction panic is not cancellation, got {err:?}"
+        );
+
+        // The key must still be usable: no `active`/`waiters` leak.
+        let ok = tokio::time::timeout(
+            Duration::from_secs(2),
+            sched.run(
+                WorkPriority::Interactive,
+                WorkKey::materialize("/ctor-panic.jpg", 1, 1),
+                gen,
+                || async { Ok(photo("/ctor-panic.jpg")) },
+            ),
+        )
+        .await
+        .expect("scheduler deadlocked after construction panic")
+        .expect("retry after construction panic must run");
+        assert_eq!(ok.path, "/ctor-panic.jpg");
+        assert_eq!(sched.live_bodies().await, 0);
     }
 
     #[tokio::test]
@@ -795,11 +888,11 @@ mod tests {
         );
     }
 
-    /// A decode started under the previous folder must not hold the only
-    /// admission slot. The new folder's body runs before the stale gate opens,
-    /// and worker tasks stay within max_workers.
+    /// Hard bound: running stale bodies keep their slots, so a new folder
+    /// waits at most for already-running decodes — never for the old queued
+    /// backlog. `live = running_current + running_stale <= max_workers`.
     #[tokio::test]
-    async fn stale_generation_does_not_block_new_admission() {
+    async fn stale_in_flight_holds_bound_and_queued_backlog_is_dropped() {
         let sched = ImageWorkScheduler::with_limits(1, 1);
         let old_gen = sched.begin_generation().await;
         let (release_tx, release_rx) = oneshot::channel::<()>();
@@ -887,29 +980,33 @@ mod tests {
             }
         });
 
-        let admit_deadline = Instant::now() + Duration::from_secs(2);
-        while fresh_entered.load(AtomicOrdering::SeqCst) == 0 {
-            assert!(
-                Instant::now() < admit_deadline,
-                "new generation was not admitted while a stale decode still held its body"
-            );
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        // New work must wait for the running stale body under the hard bound,
+        // but the old queued backlog is already gone.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(
+            fresh_entered.load(AtomicOrdering::SeqCst),
+            0,
+            "fresh job must wait while the stale body holds the only slot"
+        );
+        assert!(
+            sched.live_bodies().await <= 1,
+            "live bodies must stay within the cap"
+        );
         assert!(
             sched.workers_started().await <= 1,
             "workers_started exceeded max_workers"
         );
 
+        let _ = release_tx.send(());
         let fresh_result = tokio::time::timeout(Duration::from_secs(2), fresh)
             .await
-            .expect("new generation decode did not finish while stale work was blocked")
+            .expect("new generation decode did not finish after stale release")
             .unwrap();
         assert!(
             fresh_result.is_ok(),
             "new generation job failed: {fresh_result:?}"
         );
 
-        let _ = release_tx.send(());
         assert!(stale.await.unwrap().is_ok());
         let queued_result = queued.await.unwrap();
         assert!(
@@ -921,16 +1018,18 @@ mod tests {
             0,
             "cancelled queued job must not be decoded"
         );
+        assert_eq!(sched.live_bodies().await, 0);
     }
 
-    /// Folder switches must not spawn worker tasks past max_workers, and new
-    /// generations must finish even while the previous folder's bodies are blocked.
+    /// Folder switches keep `live <= max_workers` and `workers_started` within
+    /// the cap. New generations wait for running stale bodies, then run.
     #[tokio::test]
-    async fn rapid_generation_bumps_admit_new_work_without_extra_workers() {
+    async fn rapid_generation_bumps_stay_bounded_and_new_work_completes() {
         let max_workers = 2;
         let sched = ImageWorkScheduler::with_limits(max_workers, 1);
         let gen = sched.begin_generation().await;
         let concurrent = Arc::new(AtomicUsize::new(0));
+        let max_observed = Arc::new(AtomicUsize::new(0));
         let mut release_txs = Vec::new();
         let mut stale_handles = Vec::new();
 
@@ -941,6 +1040,7 @@ mod tests {
             let path = format!("/stale-{i}.jpg");
             let sched = sched.clone();
             let concurrent = concurrent.clone();
+            let max_observed = max_observed.clone();
             stale_handles.push(tokio::spawn(async move {
                 sched
                     .run(
@@ -952,8 +1052,10 @@ mod tests {
                         move || {
                             let gate = gate;
                             let concurrent = concurrent;
+                            let max_observed = max_observed;
                             async move {
-                                concurrent.fetch_add(1, AtomicOrdering::SeqCst);
+                                let now = concurrent.fetch_add(1, AtomicOrdering::SeqCst) + 1;
+                                max_observed.fetch_max(now, AtomicOrdering::SeqCst);
                                 if let Some(rx) = gate.lock().await.take() {
                                     let _ = rx.await;
                                 }
@@ -1000,23 +1102,39 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
 
-        for handle in interactive_handles {
-            let joined = tokio::time::timeout(Duration::from_secs(2), handle)
-                .await
-                .expect("new generation blocked on stale in-flight jobs");
-            let _ = joined.unwrap();
-        }
+        // Under the hard bound new work waits for running bodies. Release the
+        // stale gates, then everything must complete within the cap.
+        tokio::time::sleep(Duration::from_millis(50)).await;
         assert!(
-            sched.workers_started().await <= max_workers,
-            "workers_started exceeded max_workers during generation bumps"
+            sched.live_bodies().await <= max_workers,
+            "live bodies exceeded max_workers during generation bumps"
         );
-
         for tx in release_txs {
             let _ = tx.send(());
         }
         for handle in stale_handles {
             let _ = handle.await.unwrap();
         }
+
+        for handle in interactive_handles {
+            let joined = tokio::time::timeout(Duration::from_secs(5), handle)
+                .await
+                .expect("new generation did not finish after stale release");
+            let result = joined.unwrap();
+            assert!(
+                result.is_ok() || matches!(result, Err(crate::models::GalleryError::Cancelled)),
+                "new generation job failed unexpectedly: {result:?}"
+            );
+        }
+        assert!(
+            sched.workers_started().await <= max_workers,
+            "workers_started exceeded max_workers during generation bumps"
+        );
+        assert!(
+            max_observed.load(AtomicOrdering::SeqCst) <= max_workers,
+            "concurrent decode bodies exceeded the cap"
+        );
+        assert_eq!(sched.live_bodies().await, 0);
     }
 
     /// Detaching slots and spawning overflow workers on each bump was the hang:

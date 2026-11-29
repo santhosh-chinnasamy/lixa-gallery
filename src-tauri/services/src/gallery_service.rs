@@ -252,8 +252,15 @@ impl GalleryService {
                 .buffer_unordered(max_concurrent);
 
             while let Some(result) = stream.next().await {
-                if let Ok(photo) = result {
-                    processed.push(photo);
+                match result {
+                    Ok(photo) => processed.push(photo),
+                    // A folder switch mid-scan invalidates this session. Fail
+                    // loudly so the caller discards the stale response instead
+                    // of presenting a partial folder as complete.
+                    Err(gallery_core::models::GalleryError::Cancelled) => {
+                        return Err(gallery_core::models::GalleryError::Cancelled);
+                    }
+                    Err(_) => {}
                 }
             }
 
@@ -552,7 +559,7 @@ impl GalleryService {
                         )
                     });
                 }
-                Err(err) if attempts < 2 && err.to_string().contains("cancelled") => {
+                Err(gallery_core::models::GalleryError::Cancelled) if attempts < 2 => {
                     continue;
                 }
                 Err(err) => return Err(err),
@@ -603,7 +610,7 @@ impl GalleryService {
                     }
                     break metadata;
                 }
-                Err(err) if attempts < 2 && err.to_string().contains("cancelled") => {
+                Err(gallery_core::models::GalleryError::Cancelled) if attempts < 2 => {
                     continue;
                 }
                 Err(err) => return Err(err),

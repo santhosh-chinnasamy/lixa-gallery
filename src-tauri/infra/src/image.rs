@@ -20,16 +20,13 @@ impl RayonImageProcessor {
         Self
     }
 
-    /// Shared conversion path.
-    ///
-    /// `stale` reports whether the folder that submitted this job has been
-    /// replaced. Stale decodes run on a short-lived, lower-priority thread so
-    /// they still land in the cache without competing with the open folder.
+    /// Shared conversion path. Concurrency is bounded by the scheduler
+    /// (`live <= max_workers`); every decode runs on `spawn_blocking`.
     async fn convert_inner(
         &self,
         file_path: &Path,
         thumbnail_dir: &str,
-        stale: Option<StaleCheck>,
+        _stale: Option<StaleCheck>,
     ) -> Result<PhotoMetadata> {
         let metadata = fs_ops::get_file_metadata(file_path).await?;
         let source_path = file_path.to_string_lossy().into_owned();
@@ -38,9 +35,7 @@ impl RayonImageProcessor {
         if is_raw {
             let path = file_path.to_path_buf();
             let thumb_dir = thumbnail_dir.to_string();
-            let demote = stale.as_ref().is_some_and(StaleCheck::is_stale);
-            let rendered =
-                run_decode(demote, move || raw_preview::render_raw(&path, &thumb_dir)).await?;
+            let rendered = run_decode(move || raw_preview::render_raw(&path, &thumb_dir)).await?;
 
             return Ok(PhotoMetadata {
                 metadata,
@@ -100,9 +95,9 @@ impl RayonImageProcessor {
 
         // Decode off the async executor. The output path is already unique to
         // this source path and identity, so two folders cannot overwrite it.
+        // Concurrency is bounded by the scheduler; no per-job thread priority.
         let path = file_path.to_path_buf();
-        let demote = stale.as_ref().is_some_and(StaleCheck::is_stale);
-        let output_path_result = run_decode(demote, move || {
+        let output_path_result = run_decode(move || {
             let thumbnail = match open_oriented_thumbnail(&path, THUMB_MAX_EDGE) {
                 Ok(img) => img,
                 Err(e) => {
@@ -187,31 +182,15 @@ impl ImageProcessorTrait for RayonImageProcessor {
 
 /// Run blocking image work off the async executor.
 ///
-/// Stale work gets its own short-lived thread with a lowered OS priority: the
-/// folder on screen keeps the cores, while the old decode still finishes and
-/// lands in the thumbnail cache. The priority is deliberately not restored —
-/// raising it again needs privileges — so the thread exits afterwards instead
-/// of returning to a shared pool.
-async fn run_decode<T, F>(demote: bool, work: F) -> Result<T>
+/// Blocking image work runs on `spawn_blocking`. Concurrency is bounded by the
+/// scheduler (`live <= max_workers`); there is no separate stale thread pool.
+async fn run_decode<T, F>(work: F) -> Result<T>
 where
     T: Send + 'static,
     F: FnOnce() -> Result<T> + Send + 'static,
 {
-    if !demote {
-        return tokio::task::spawn_blocking(work)
-            .await
-            .map_err(|err| GalleryError::Unknown(err.to_string()))?;
-    }
-
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    std::thread::Builder::new()
-        .name("lixa-stale-decode".to_string())
-        .spawn(move || {
-            crate::thread_priority::demote_current_thread();
-            let _ = tx.send(work());
-        })
-        .map_err(|err| GalleryError::Unknown(err.to_string()))?;
-    rx.await
+    tokio::task::spawn_blocking(work)
+        .await
         .map_err(|err| GalleryError::Unknown(err.to_string()))?
 }
 
