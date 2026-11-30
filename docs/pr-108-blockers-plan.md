@@ -103,29 +103,51 @@ Demoting a stale decode would only keep its bounded slot occupied longer. Remove
 
 Linux nice values are per-thread attributes, so do not carry forward the unverified claim that the current implementation necessarily demotes the entire process. The recommended solution avoids this platform-specific mechanism altogether.
 
-## 3. Stream originals instead of base64-encoding them
+## 3. One media contract: stream in dev and release (implemented)
 
 Relevant code:
 
-- `src-tauri/src/tauri_api/commands.rs:365-369`
-- `src/lib/protocolImage.ts:266-288`
+- `src-tauri/src/asset_serve.rs` (new)
 - `vite.config.ts`
+- `src/lib/protocolImage.ts`
+- `src/lib/thumbnail.ts`, `src/lib/imageSource.ts`, `src/lib/gridThumbUrl.ts`
+- `src-tauri/src/tauri_api/commands.rs`
 
-Do not cap `read_image_bytes` at 5 MB: `protocolImage.ts` uses it for full originals, so such a cap breaks legitimate large JPEG/RAW viewing.
+Problem: dev transported media differently from release (`invoke → base64 → blob`
+plus a refcounted blob cache, all to work around WebKitGTK tauri#16201), so dev
+benchmarks and RSS measurements described the workaround rather than the
+product. A 5 MB cap was never an option: it breaks large originals.
 
-Under the Vite HTTP development origin:
+Chosen approach — same URL contract, transport-specific adapter:
 
-1. Add an allowlisted `/__lixa_asset__?p=...` endpoint.
-2. Resolve and validate the path and allowed image extension.
-3. Stream the file with correct MIME type and content length.
-4. Support conditional/range requests where practical.
-5. Return that URL directly from `webviewSafeImageSrc` for original assets.
+| build   | originals                   | thumbs / previews            |
+|---------|-----------------------------|------------------------------|
+| release | Tauri `asset://` (streamed) | `lixa-thumbnail://` protocol |
+| dev     | `/__lixa_asset__?p=` (Vite) | `/__lixa_thumb__?p=` (Vite)  |
 
-Production continues using the existing asset protocol. After migrating the only frontend caller, remove `read_image_bytes` and its base64 original-image path.
+- `src-tauri/src/asset_serve.rs` owns the response semantics: extension
+  allowlist, MIME map, ETag (`len-mtime`), `Cache-Control: no-cache`, single
+  byte ranges (200/206/304/404/416). The `lixa-thumbnail` handler uses it for
+  both thumbs and previews.
+- `vite.config.ts` mirrors the same semantics for `__lixa_thumb__` and the new
+  `__lixa_asset__` endpoint: allowlisted roots (`~/.local/share`,
+  `~/Pictures`, plus `LIXA_ASSET_ROOTS`), extension allowlist, ETag/304,
+  Range/206, HEAD. A cross-check list keeps the two implementations aligned.
+- Frontend now has **one** URL builder, `mediaUrl()` in `protocolImage.ts`.
+  `webviewSafeImageSrc` keeps its shape but returns a plain URL and a no-op
+  revoke — no base64, no blob cache, no invoke concurrency limiter. Dev preview
+  requests resolve the cached preview path with one small
+  `ensure_preview_path` IPC, then the bytes stream over HTTP.
+- Deleted `read_image_bytes` and `get_thumbnail_bytes`, plus the `base64`
+  dependency; nothing base64-encodes image bytes anymore.
 
-This removes `invoke → base64 string → JS decode → blob` transport overhead and duplication. Decoded-frame retention remains controlled by the viewer/slideshow LRU limits.
+Benchmark guidance: record the transport (`asset-protocol` vs `http-stream`)
+with every measurement and treat only release builds as the perf baseline.
+Dev now differs by transport only — no byte-copying layer — so dev numbers are
+usable for relative comparison.
 
-For `/__lixa_thumb__`, use an mtime/size-based ETag with `Cache-Control: no-cache` and conditional 304 responses. This handles an overwritten WebP at the same path without relying on callers to add a version query.
+Follow-up: narrow `assetProtocol.scope` (currently `["**"]`) to library roots
+at runtime; dev already enforces an allowlist.
 
 ## 4. Make thumbnail failure durable and explicit
 
@@ -304,11 +326,11 @@ Tests:
 
 ## 10. Recommended implementation order
 
-1. Hard scheduler bound, typed scheduler errors, panic-safe future construction.
-2. Remove stale-thread demotion and verify actual decode-body bounds.
-3. Lossy WebP cache v2 and durable failure markers.
+1. Hard scheduler bound, typed scheduler errors, panic-safe future construction. (done)
+2. Remove stale-thread demotion and verify actual decode-body bounds. (done)
+3. Lossy WebP cache v2 and durable failure markers. (done — lazy migration, no version bump)
 4. Cold RAW preview coalescing and cached-preview fast path.
-5. Streaming original-image transport and removal of `read_image_bytes`.
+5. Streaming original-image transport and removal of `read_image_bytes`. (done — shared media contract)
 6. Frontend structural revision, viewer source state, queue cancellation, and forced refresh.
 
 ## 11. Verification and acceptance criteria

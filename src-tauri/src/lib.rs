@@ -3,6 +3,7 @@ use infra::db;
 use percent_encoding::percent_decode_str;
 use tauri::Manager;
 
+pub mod asset_serve;
 pub mod logging;
 pub mod tauri_api;
 
@@ -45,15 +46,9 @@ fn decode_source_path(encoded: &str) -> String {
     path
 }
 
+#[cfg(test)]
 fn is_webp_bytes(data: &[u8]) -> bool {
     data.len() >= 12 && data.starts_with(b"RIFF") && &data[8..12] == b"WEBP"
-}
-
-/// Read `path` only when the bytes are a WebP. Avoids labeling JPEG fallbacks
-/// as `image/webp`.
-fn read_webp_file(path: &std::path::Path) -> Option<Vec<u8>> {
-    let data = std::fs::read(path).ok()?;
-    is_webp_bytes(&data).then_some(data)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -108,8 +103,10 @@ pub fn run() {
                         return;
                     };
 
-                    let request = infra::thumbnail_cache::parse_thumbnail_request(tail);
-                    let original_path = std::path::PathBuf::from(decode_source_path(request.path));
+                    let headers = request.headers().clone();
+                    let thumb_request = infra::thumbnail_cache::parse_thumbnail_request(tail);
+                    let original_path =
+                        std::path::PathBuf::from(decode_source_path(thumb_request.path));
 
                     let state = app_handle.state::<AppState>();
                     let thumb_dir = state.thumbnail_path.clone();
@@ -118,16 +115,20 @@ pub fn run() {
                     // The viewer asks for a decoded WebP instead of the original.
                     // Route through the bounded scheduler so folder switches cannot
                     // oversubscribe decode past max_workers.
-                    if request.preview {
+                    if thumb_request.preview {
                         match state
                             .gallery
                             .get_or_create_preview(&original_path, &thumb_dir)
                             .await
                         {
-                            Ok(preview_path) => match std::fs::read(&preview_path) {
-                                Ok(data) => responder.respond(webp_response(200, data)),
-                                Err(_) => responder.respond(webp_response(500, Vec::new())),
-                            },
+                            Ok(preview_path) => {
+                                let preview = std::path::Path::new(&preview_path);
+                                if preview.is_file() {
+                                    responder.respond(asset_serve::serve_file(preview, &headers));
+                                } else {
+                                    responder.respond(webp_response(404, Vec::new()));
+                                }
+                            }
                             Err(err) => {
                                 log::warn!(
                                     "Could not build a preview for {}: {err}",
@@ -153,8 +154,10 @@ pub fn run() {
                         identity,
                     );
 
-                    if let Some(data) = read_webp_file(&thumb_full_path) {
-                        responder.respond(webp_response(200, data));
+                    // Shared 200/206/304/404 semantics with the dev middleware
+                    // (asset_serve mirrors vite.config.ts behaviour).
+                    if thumb_full_path.is_file() {
+                        responder.respond(asset_serve::serve_file(&thumb_full_path, &headers));
                         return;
                     }
 
@@ -165,10 +168,12 @@ pub fn run() {
                         .await
                     {
                         Ok(generated_path) => {
-                            match read_webp_file(std::path::Path::new(&generated_path)) {
-                                Some(data) => responder.respond(webp_response(200, data)),
+                            let generated = std::path::Path::new(&generated_path);
+                            if generated.is_file() {
+                                responder.respond(asset_serve::serve_file(generated, &headers));
+                            } else {
                                 // Never mislabel a JPEG/original as image/webp.
-                                None => responder.respond(webp_response(404, Vec::new())),
+                                responder.respond(webp_response(404, Vec::new()));
                             }
                         }
                         Err(_) => {
@@ -199,10 +204,9 @@ pub fn run() {
             commands::open_logs_dir,
             commands::get_log_dir,
             commands::ensure_thumbnail_path,
+            commands::ensure_preview_path,
             commands::preview_is_cached,
-            commands::warm_preview,
-            commands::get_thumbnail_bytes,
-            commands::read_image_bytes
+            commands::warm_preview
         ])
         .setup(|app| {
             let app_handle = app.handle().clone();

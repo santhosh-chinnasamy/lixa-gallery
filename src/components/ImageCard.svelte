@@ -3,7 +3,7 @@
   import { UNSUPPORTED_FORMAT_MESSAGE } from '$lib/imageSource';
   import { ensureThumbnailPath } from '$lib/ensureThumbQueue';
   import { gridThumbUrl } from '$lib/gridThumbUrl';
-  import { pageIsHttpOrigin } from '$lib/protocolImage';
+  import { mediaUrl, pageIsHttpOrigin } from '$lib/protocolImage';
   import { cullFlags, gridFit } from '../stores/galleryStore';
   import Filename from './Filename.svelte';
   import Heart from '@lucide/svelte/icons/heart';
@@ -54,7 +54,7 @@
       imageLoaded = false;
       return;
     }
-    ensuredSrc = `/__lixa_thumb__?p=${encodeURIComponent(thumbPath)}`;
+    ensuredSrc = mediaUrl({ kind: 'thumb', path: thumbPath });
   }
 
   // Reset paint state only when the URL identity changes. Replacing the photo

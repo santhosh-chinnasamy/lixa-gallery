@@ -1,6 +1,6 @@
 import type { PhotoMetadata } from '../types/photo';
 import { gridImageUrl } from './imageSource';
-import { pageIsHttpOrigin } from './protocolImage';
+import { mediaUrl, pageIsHttpOrigin } from './protocolImage';
 
 /**
  * Grid thumb URL that stays same-origin under Vite.
@@ -11,7 +11,8 @@ import { pageIsHttpOrigin } from './protocolImage';
  * protocol URL (img can sit forever without onload). Empty/missing thumbs
  * return null so ImageCard can ensure once and stay on Loading.
  *
- * Production / non-http keeps `gridImageUrl` (protocol) as today.
+ * Release keeps `gridImageUrl` (protocol). Both transports share the same
+ * HTTP semantics via `mediaUrl`.
  */
 export function gridThumbUrl(
   photo: Pick<PhotoMetadata, 'path' | 'metadata' | 'thumbnail_path'>,
@@ -24,7 +25,7 @@ export function gridThumbUrl(
 
   if (pageIsHttpOrigin()) {
     if (!absoluteWebp) return null;
-    return `/__lixa_thumb__?p=${encodeURIComponent(thumb)}`;
+    return mediaUrl({ kind: 'thumb', path: thumb });
   }
   return gridImageUrl(photo);
 }

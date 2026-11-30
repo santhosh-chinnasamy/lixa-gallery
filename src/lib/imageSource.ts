@@ -1,11 +1,10 @@
-import { convertFileSrc } from '@tauri-apps/api/core';
+import { mediaUrl } from './protocolImage';
 import type { PhotoMetadata } from '../types/photo';
-import { webviewProtocolUrl } from './protocolImage';
 import { previewUrl, thumbnailUrl } from './thumbnail';
 
-/** Asset URL safe for `<img>` under the Vite http origin. */
+/** Asset URL for an original file; streams in both dev and release. */
 export function assetUrl(filePath: string): string {
-  return webviewProtocolUrl(convertFileSrc(filePath));
+  return mediaUrl({ kind: 'original', path: filePath });
 }
 
 export const UNSUPPORTED_FORMAT_MESSAGE =
