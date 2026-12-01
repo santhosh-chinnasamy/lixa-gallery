@@ -1,6 +1,11 @@
-import { convertFileSrc } from '@tauri-apps/api/core';
+import { mediaUrl } from './protocolImage';
 import type { PhotoMetadata } from '../types/photo';
 import { previewUrl, thumbnailUrl } from './thumbnail';
+
+/** Asset URL for an original file; streams in both dev and release. */
+export function assetUrl(filePath: string): string {
+  return mediaUrl({ kind: 'original', path: filePath });
+}
 
 export const UNSUPPORTED_FORMAT_MESSAGE =
   'Format not supported on this platform';
@@ -53,7 +58,7 @@ export function gridImageUrl(
 ): string | null {
   const ext = extensionOf(photo.path);
   if (isHeic(ext)) {
-    return paintsTiffAndHeic ? convertFileSrc(photo.path) : null;
+    return paintsTiffAndHeic ? assetUrl(photo.path) : null;
   }
   return thumbnailUrl(photo);
 }
@@ -68,10 +73,28 @@ export function viewerImageUrl(
 ): string | null {
   const ext = extensionOf(photo.path);
   if (isHeic(ext)) {
-    return paintsTiffAndHeic ? convertFileSrc(photo.path) : null;
+    return paintsTiffAndHeic ? assetUrl(photo.path) : null;
   }
   if (isTiff(ext) && !paintsTiffAndHeic) {
     return previewUrl(photo);
   }
-  return convertFileSrc(photo.path);
+  return assetUrl(photo.path);
+}
+
+/** Originals above this decode faster through the cached 2048px WebP preview. */
+const LARGE_ORIGINAL_BYTES = 10 * 1024 * 1024;
+
+/**
+ * Should the viewer paint a cached decoded preview before the original?
+ *
+ * Only large originals the webview can paint natively benefit: RAW, TIFF and
+ * HEIC already route through previews (or are unsupported) elsewhere.
+ */
+export function prefersDecodedPreview(
+  photo: Pick<PhotoMetadata, 'path' | 'metadata' | 'is_raw' | 'preview_path'>,
+): boolean {
+  if (photo.is_raw || photo.preview_path) return false;
+  if (photo.metadata.size < LARGE_ORIGINAL_BYTES) return false;
+  const ext = extensionOf(photo.path);
+  return !isHeic(ext) && !isTiff(ext);
 }
