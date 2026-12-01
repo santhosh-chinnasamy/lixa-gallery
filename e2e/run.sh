@@ -19,9 +19,28 @@ log() {
 
 cleanup() {
   local status=$?
+  log "cleanup: stopping owned background processes"
+  for pid in "${OWNED_PIDS[@]:-}"; do
+    [[ -n "$pid" ]] || continue
+    kill -TERM "$pid" >/dev/null 2>&1 || true
+    pkill -TERM -P "$pid" >/dev/null 2>&1 || true
+  done
+  for pid in "${OWNED_PIDS[@]:-}"; do
+    [[ -n "$pid" ]] || continue
+    wait "$pid" >/dev/null 2>&1 || true
+  done
+  OWNED_PIDS=()
   log "cleanup: run.sh exiting status=${status}"
 }
 trap cleanup EXIT
+
+# PIDs started by this script. Never kill unrelated host/VM processes.
+OWNED_PIDS=()
+
+start_owned() {
+  "$@" &
+  OWNED_PIDS+=("$!")
+}
 
 require_cmd() {
   local cmd="$1"
@@ -39,6 +58,12 @@ require_cmd python3
 require_cmd Xvfb
 require_cmd openbox
 require_cmd xdotool
+require_cmd xclip
+require_cmd import
+require_cmd npm
+require_cmd stdbuf
+require_cmd pgrep
+require_cmd timeout
 require_cmd tauri-driver
 require_cmd WebKitWebDriver
 
@@ -73,7 +98,9 @@ log "display: checking Xvfb ${DISPLAY_NUM}"
 if [[ ! -S "/tmp/.X11-unix/X${DISPLAY_NUM#:}" ]]; then
   log "display: starting Xvfb ${DISPLAY_NUM}"
   Xvfb "$DISPLAY_NUM" -screen 0 1440x900x24 >"$OUT/xvfb.log" 2>&1 &
-  echo $! >"$OUT/xvfb.pid"
+  XVFB_PID=$!
+  OWNED_PIDS+=("$XVFB_PID")
+  echo "$XVFB_PID" >"$OUT/xvfb.pid"
   sleep 0.4
 else
   log "display: Xvfb ${DISPLAY_NUM} already up"
@@ -85,9 +112,10 @@ if [[ -S /run/user/$(id -u)/bus ]]; then
 else
   log "display: no user session bus"
 fi
-if ! pgrep -f "openbox" >/dev/null 2>&1; then
+if ! pgrep -x openbox >/dev/null 2>&1; then
   log "display: starting openbox"
   openbox >"$OUT/openbox.log" 2>&1 &
+  OWNED_PIDS+=("$!")
 else
   log "display: openbox already running"
 fi
@@ -99,7 +127,9 @@ export TAURI_DRIVER_URL="${TAURI_DRIVER_URL:-http://127.0.0.1:4444/}"
 if ! pgrep -x tauri-driver >/dev/null 2>&1; then
   log "driver: starting tauri-driver on ${TAURI_DRIVER_URL}"
   tauri-driver --port 4444 >"$OUT/tauri-driver.log" 2>&1 &
-  echo $! >"$OUT/tauri-driver.pid"
+  TAURI_DRIVER_PID=$!
+  OWNED_PIDS+=("$TAURI_DRIVER_PID")
+  echo "$TAURI_DRIVER_PID" >"$OUT/tauri-driver.pid"
   sleep 0.4
 else
   log "driver: tauri-driver already running"
