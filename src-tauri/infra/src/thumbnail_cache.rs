@@ -95,13 +95,61 @@ pub struct ThumbnailRequest<'a> {
     pub preview: bool,
 }
 
-/// Split a protocol path from the query the webview adds.
+/// Split a protocol request after the `lixa-thumbnail://localhost/` prefix.
 ///
-/// The source path is percent-encoded, so a literal `?` is not part of the
-/// filename the UI sends. A query is recognized only when every parameter is
-/// `v=<mtime>_<size>` or `kind=preview`. Anything else is left unchanged so a
-/// stray `?` cannot swallow part of the path.
+/// Preferred form: `thumb?path=<urlencoded>&v=<mtime>_<size>&kind=preview`.
+/// The filesystem path must not live in the URI path segment. WebKit decodes
+/// `%2F` there and turns `/home/...` into `home/...`, which then 404s.
+///
+/// Legacy form `\<urlencoded-path\>?v=...` is still accepted so older clients
+/// keep working where the path bytes survive.
 pub fn parse_thumbnail_request(encoded_path: &str) -> ThumbnailRequest<'_> {
+    let rest = encoded_path.strip_prefix('/').unwrap_or(encoded_path);
+
+    if let Some(query) = rest.strip_prefix("thumb?") {
+        return parse_thumb_query(query, encoded_path);
+    }
+    if let Some(query) = rest.strip_prefix('?') {
+        if query.split('&').any(|part| part.starts_with("path=")) {
+            return parse_thumb_query(query, encoded_path);
+        }
+    }
+
+    parse_legacy_path_request(encoded_path)
+}
+
+fn parse_thumb_query<'a>(query: &'a str, fallback: &'a str) -> ThumbnailRequest<'a> {
+    let mut path = None;
+    let mut preview = false;
+    for part in query.split('&') {
+        if let Some(value) = part.strip_prefix("path=") {
+            path = Some(value);
+        } else if let Some(value) = part.strip_prefix("v=") {
+            if !is_cache_buster_token(value) {
+                return ThumbnailRequest {
+                    path: fallback,
+                    preview: false,
+                };
+            }
+        } else if part == "kind=preview" {
+            preview = true;
+        } else if !part.is_empty() {
+            return ThumbnailRequest {
+                path: fallback,
+                preview: false,
+            };
+        }
+    }
+    match path {
+        Some(path) => ThumbnailRequest { path, preview },
+        None => ThumbnailRequest {
+            path: fallback,
+            preview: false,
+        },
+    }
+}
+
+fn parse_legacy_path_request(encoded_path: &str) -> ThumbnailRequest<'_> {
     let Some((path, query)) = encoded_path.split_once('?') else {
         return ThumbnailRequest {
             path: encoded_path,
@@ -203,10 +251,151 @@ pub fn purge_obsolete_thumbnails(cache_dir: &Path) -> std::io::Result<PurgeStats
     Ok(stats)
 }
 
-/// Delete other `{path_key}_*.webp` files next to `current`.
+/// Cap for cached WebP bytes served to the webview. Full originals must never
+/// be base64-encoded into the page; oversized cache files are regenerated
+/// lossy instead of served.
+pub const MAX_THUMB_BYTES: usize = 1_500_000;
+
+/// Lossy WebP quality for grid thumbnails and viewer previews. The `image`
+/// crate's WebP encoder is lossless-only, so encoding goes through the `webp`
+/// (libwebp) crate, which infra already depends on.
+pub const THUMB_WEBP_QUALITY: f32 = 82.0;
+pub const PREVIEW_WEBP_QUALITY: f32 = 82.0;
+
+/// Atomic lossy WebP write shared by thumbnails and previews.
 ///
-/// An edit changes mtime or size and therefore the filename. The previous
-/// file would otherwise stay in the shard forever.
+/// Writes to a dot-tmp file beside `dest` and renames over it, so readers
+/// never see a partial file. Creates parent directories as needed.
+pub fn write_webp_lossy_atomic(
+    image: &image::DynamicImage,
+    dest: &Path,
+    quality: f32,
+) -> gallery_core::models::Result<()> {
+    use gallery_core::models::GalleryError;
+    let rgb = image.to_rgb8();
+    let (width, height) = (rgb.width(), rgb.height());
+    let bytes = webp::Encoder::from_rgb(&rgb, width, height).encode(quality);
+    write_bytes_atomic(&bytes, dest)
+        .map_err(|_| GalleryError::Image(format!("failed to write {}", dest.display())))
+}
+
+/// Capped variant: guarantees the stored file fits `max_bytes`.
+///
+/// Lossy WebP at a fixed quality cannot promise a size for adversarial
+/// input (high-entropy noise), so this walks a quality ladder and, once,
+/// a 3/4-edge downscale before giving up. Real photos pass on the first
+/// attempt; only pathological input iterates. Callers treat exhaustion as
+/// transient and retry later — never as a deterministic failure marker.
+pub fn write_webp_capped_atomic(
+    image: &image::DynamicImage,
+    dest: &Path,
+    start_quality: f32,
+    max_bytes: usize,
+) -> gallery_core::models::Result<()> {
+    use gallery_core::models::GalleryError;
+    use image::GenericImageView;
+    let mut current = image.clone();
+    for _ in 0..2 {
+        for quality in [start_quality, 75.0, 68.0, 60.0] {
+            let rgb = current.to_rgb8();
+            let bytes = webp::Encoder::from_rgb(&rgb, rgb.width(), rgb.height()).encode(quality);
+            if bytes.len() <= max_bytes {
+                return write_bytes_atomic(&bytes, dest).map_err(|_| {
+                    GalleryError::Image(format!("failed to write {}", dest.display()))
+                });
+            }
+        }
+        let (width, height) = current.dimensions();
+        let (next_w, next_h) = (width * 3 / 4, height * 3 / 4);
+        if next_w < 64 || next_h < 64 {
+            break;
+        }
+        current = current.thumbnail(next_w, next_h);
+    }
+    Err(GalleryError::Image(format!(
+        "could not fit {} under {max_bytes} bytes",
+        dest.display()
+    )))
+}
+
+fn write_bytes_atomic(bytes: &[u8], dest: &Path) -> std::io::Result<()> {
+    let parent = dest.parent().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("thumbnail path has no parent: {}", dest.display()),
+        )
+    })?;
+    std::fs::create_dir_all(parent)?;
+    let file_name = dest
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("thumb.webp");
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let tmp = parent.join(format!(".{file_name}.{}.{unique}.tmp", std::process::id()));
+    if let Err(err) = std::fs::write(&tmp, bytes) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err);
+    }
+    if let Err(err) = rename_overwrite(&tmp, dest) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err);
+    }
+    Ok(())
+}
+
+fn rename_overwrite(from: &Path, to: &Path) -> std::io::Result<()> {
+    if let Err(err) = std::fs::rename(from, to) {
+        if to.exists() {
+            std::fs::remove_file(to)?;
+            std::fs::rename(from, to)?;
+        } else {
+            return Err(err);
+        }
+    }
+    Ok(())
+}
+
+/// True when `path` is a decodable-size WebP worth reusing.
+///
+/// Rejects missing files, non-WebP bytes (e.g. a stale original left by the
+/// old failure fallback), and files over `max_bytes` (lossless-era leftovers).
+/// Callers regenerate instead of serving or trusting such files.
+pub fn valid_cached_webp(path: &Path, max_bytes: usize) -> bool {
+    let Ok(data) = std::fs::read(path) else {
+        return false;
+    };
+    if data.len() > max_bytes {
+        return false;
+    }
+    is_webp(&data)
+}
+
+fn is_webp(data: &[u8]) -> bool {
+    data.len() >= 12 && data.starts_with(b"RIFF") && &data[8..12] == b"WEBP"
+}
+
+/// Identity-scoped durable failure marker for deterministic decode failures.
+///
+/// Lives beside the thumbnail (`<stem>.no-preview`) so an edit — which
+/// changes the identity and therefore the filename — naturally retries, while
+/// repeat scans of the same broken file skip the decode. Never written for
+/// cancellation, permission, transient IO, or disk-write failures.
+pub fn failure_marker_path(
+    cache_dir: &Path,
+    source: &Path,
+    identity: ThumbnailIdentity,
+) -> PathBuf {
+    thumbnail_disk_path(cache_dir, source, identity).with_extension("no-preview")
+}
+
+/// Delete other `{path_key}_*` cache files next to `current`.
+///
+/// An edit changes mtime/size and therefore the filename. Both `*.webp` and
+/// `*.no-preview` files from older identities would otherwise stay in the
+/// shard forever.
 pub(crate) fn remove_other_identity_files(current: &Path) -> std::io::Result<u64> {
     let Some(name) = current.file_name().and_then(|value| value.to_str()) else {
         return Ok(0);
@@ -237,7 +426,12 @@ pub(crate) fn remove_other_identity_files(current: &Path) -> std::io::Result<u64
         let Some(other) = path.file_name().and_then(|value| value.to_str()) else {
             continue;
         };
-        if !other.starts_with(prefix) || !other.ends_with(".webp") || !path.is_file() {
+        if !other.starts_with(prefix) || !path.is_file() {
+            continue;
+        }
+        let is_webp_file = other.ends_with(".webp");
+        let is_marker_file = other.ends_with(".no-preview");
+        if !is_webp_file && !is_marker_file {
             continue;
         }
         if let Err(err) = std::fs::remove_file(&path) {
@@ -729,6 +923,79 @@ mod tests {
         let unknown = parse_thumbnail_request("plain.jpg?v=10_20&kind=full");
         assert_eq!(unknown.path, "plain.jpg?v=10_20&kind=full");
         assert!(!unknown.preview);
+    }
+
+    #[test]
+    fn path_query_form_keeps_absolute_unix_paths() {
+        let encoded = "%2Fhome%2Fsanthosh%2FPictures%2Fmarriage%2F100MSDCF%2FDSC04630.JPG";
+        let request_uri = format!("thumb?path={encoded}&v=1741468426_18277968");
+        let request = parse_thumbnail_request(&request_uri);
+        assert_eq!(request.path, encoded);
+        assert!(!request.preview);
+
+        let preview_uri = format!("thumb?path={encoded}&v=1_2&kind=preview");
+        let preview = parse_thumbnail_request(&preview_uri);
+        assert_eq!(preview.path, encoded);
+        assert!(preview.preview);
+
+        // Leading slash from uri.path() must not break parsing.
+        let slash_uri = format!("/thumb?path={encoded}&v=1_2");
+        let with_slash = parse_thumbnail_request(&slash_uri);
+        assert_eq!(with_slash.path, encoded);
+    }
+
+    /// WebKit decodes `%2F` in the URI *path* segment, so
+    /// `lixa-thumbnail://localhost/%2Fhome%2F...JPG?v=1_2` arrives as
+    /// `home/...JPG?v=1_2` (leading slash gone). Legacy parse then points at a
+    /// relative path that does not exist → protocol 404 → Failed to load.
+    #[test]
+    fn webkit_decoded_legacy_path_loses_unix_root() {
+        let webkit_tail =
+            "home/santhosh/Pictures/marriage/100MSDCF/DSC04630.JPG?v=1741468426_18277968";
+        let request = parse_legacy_path_request(webkit_tail);
+        assert_eq!(
+            request.path,
+            "home/santhosh/Pictures/marriage/100MSDCF/DSC04630.JPG"
+        );
+        let relative = PathBuf::from(request.path);
+        assert!(
+            !relative.is_absolute(),
+            "WebKit-normalized legacy URI is relative"
+        );
+        let err = ThumbnailIdentity::read(&relative).expect_err("must miss without leading /");
+        assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn path_query_roundtrip_resolves_camera_jpeg_when_present() {
+        let source = Path::new("/home/santhosh/Pictures/marriage/100MSDCF/DSC04630.JPG");
+        if !source.is_file() {
+            return;
+        }
+        // Same encoding as `encodeURIComponent` for this ASCII path.
+        let encoded = "%2Fhome%2Fsanthosh%2FPictures%2Fmarriage%2F100MSDCF%2FDSC04630.JPG";
+        let uri_tail = format!("thumb?path={encoded}&v=1_2");
+        let request = parse_thumbnail_request(&uri_tail);
+        assert_eq!(request.path, encoded);
+
+        let decoded = {
+            let mut out = Vec::new();
+            let bytes = request.path.as_bytes();
+            let mut i = 0;
+            while i < bytes.len() {
+                if bytes[i] == b'%' && i + 2 < bytes.len() {
+                    let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap();
+                    out.push(u8::from_str_radix(hex, 16).unwrap());
+                    i += 3;
+                } else {
+                    out.push(bytes[i]);
+                    i += 1;
+                }
+            }
+            String::from_utf8(out).unwrap()
+        };
+        assert_eq!(Path::new(&decoded), source);
+        assert!(ThumbnailIdentity::read(Path::new(&decoded)).is_ok());
     }
 
     #[test]
