@@ -517,6 +517,20 @@ impl GalleryService {
         thumb_dir: &str,
         priority: WorkPriority,
     ) -> Result<String> {
+        // `image::open` cannot read RAW containers. Route cold RAW previews
+        // through materialization, which renders the embedded preview and
+        // coalesces on the same `WorkKey::materialize` as background indexing.
+        if is_raw_path(original_path) {
+            let metadata = self
+                .schedule_materialize(original_path, thumb_dir, priority)
+                .await?;
+            return metadata.preview_path.ok_or_else(|| {
+                gallery_core::models::GalleryError::Unknown(
+                    "RAW materialization returned no preview".to_string(),
+                )
+            });
+        }
+
         let file_meta = self.fs.get_file_metadata(original_path).await?;
         let path_str = original_path.to_string_lossy().into_owned();
         let key = WorkKey::preview(path_str.clone(), file_meta.modified, file_meta.size);
