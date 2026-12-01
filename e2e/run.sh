@@ -12,6 +12,7 @@ SETS="${LIXA_SETS:-$E2E/fixtures/sets}"
 CACHE="${LIXA_FIXTURE_CACHE:-$E2E/fixtures/cache}"
 RUNS="${LIXA_RUNS:-3}"
 DISPLAY_NUM="${LIXA_DISPLAY:-:99}"
+SCENARIO_TIMEOUT="${LIXA_SCENARIO_TIMEOUT:-600}"
 
 log() {
   printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"
@@ -150,6 +151,7 @@ run_branch() {
   set +e
   # stdbuf keeps scenario start/finish lines visible as they are printed.
   LIXA_BIN="$bin" LIXA_SETS="$SETS" LIXA_OUT="$OUT/$name" LIXA_BRANCH="$name" LIXA_RUNS="$RUNS" \
+    timeout --signal=TERM --kill-after=30s "${SCENARIO_TIMEOUT}s" \
     stdbuf -oL -eL node "$E2E/scenarios/run-all.mjs"
   local status=$?
   set -e
@@ -161,6 +163,7 @@ run_branch() {
   set +e
   LIXA_BIN="$bin" LIXA_BRANCH="$name" LIXA_OUT="$OUT/$name" LIXA_RUNS="$RUNS" \
     LIXA_FOLDER_A="$SETS/A-flat-2000" LIXA_FOLDER_D="$SETS/D-flat-1000" \
+    timeout --signal=TERM --kill-after=30s "${SCENARIO_TIMEOUT}s" \
     stdbuf -oL -eL node "$E2E/scenarios/switch-during-decode.mjs"
   local switch_status=$?
   set -e
