@@ -2,7 +2,7 @@ use crate::tauri_api::events::TauriEventHub;
 use crate::tauri_api::state::AppState;
 use gallery_core::models::{
     CullFlag, ExportOptions, ExportReport, Favourite, FavouriteFolderGroup, FolderNode,
-    LoadingMode, PhotoCullState, PhotoMetadata, Workspace,
+    FolderScanResult, LoadingMode, PhotoCullState, PhotoMetadata, Workspace,
 };
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -13,7 +13,7 @@ pub async fn scan_folder(
     state: State<'_, AppState>,
     path: &str,
     mode: LoadingMode,
-) -> Result<Vec<PhotoMetadata>, String> {
+) -> Result<FolderScanResult, String> {
     state
         .gallery
         .scan_folder(path, &state.thumbnail_path, mode)
@@ -236,4 +236,75 @@ pub fn get_log_dir(app_handle: AppHandle) -> Result<String, String> {
     use tauri::Manager;
     let log_dir = app_handle.path().app_log_dir().map_err(|e| e.to_string())?;
     Ok(log_dir.to_string_lossy().to_string())
+}
+
+/// Ensure a WebP thumbnail exists on disk and return its absolute path.
+/// Used by the Vite grid (`/__lixa_thumb__`) when DB `thumbnail_path` is stale.
+#[tauri::command]
+pub async fn ensure_thumbnail_path(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<String, String> {
+    use std::path::PathBuf;
+    let original_path = PathBuf::from(&path);
+    state
+        .gallery
+        .get_or_create_thumbnail(&original_path, &state.thumbnail_path)
+        .await
+        .map_err(|err| err.to_string())
+}
+
+/// Is the viewer-sized WebP for this original already on disk?
+///
+/// The viewer uses this to paint the cached preview immediately and defer the
+/// full-resolution decode. Cheap: one stat plus the cache path computation.
+#[tauri::command]
+pub fn preview_is_cached(state: State<'_, AppState>, path: String) -> Result<bool, String> {
+    use std::path::Path;
+
+    let original = Path::new(&path);
+    let identity =
+        infra::thumbnail_cache::ThumbnailIdentity::read(original).map_err(|err| err.to_string())?;
+    let preview = infra::thumbnail_cache::preview_disk_path(
+        Path::new(&state.thumbnail_path),
+        original,
+        identity,
+    );
+    Ok(preview.is_file())
+}
+
+/// Ensure the viewer-sized WebP exists and return its path.
+///
+/// Dev needs this because the Vite middleware cannot run the decode scheduler;
+/// the bytes still stream from `/__lixa_thumb__` afterwards. Release resolves
+/// previews inside the protocol handler and does not call this.
+#[tauri::command]
+pub async fn ensure_preview_path(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<String, String> {
+    let original = std::path::Path::new(&path);
+    let preview = state
+        .gallery
+        .get_or_create_preview(original, &state.thumbnail_path)
+        .await
+        .map_err(|err| err.to_string())?;
+    if !std::path::Path::new(&preview).is_file() {
+        return Err(format!("no preview available for {path}"));
+    }
+    Ok(preview)
+}
+
+/// Warm the viewer preview in the background so the next visit is instant.
+/// Fire-and-forget: failures are logged and never reach the UI.
+#[tauri::command]
+pub async fn warm_preview(state: State<'_, AppState>, path: String) -> Result<(), String> {
+    if let Err(err) = state
+        .gallery
+        .warm_preview(std::path::Path::new(&path), &state.thumbnail_path)
+        .await
+    {
+        log::debug!("Could not warm viewer preview for {path}: {err}");
+    }
+    Ok(())
 }
