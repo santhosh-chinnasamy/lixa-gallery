@@ -379,3 +379,78 @@ async fn folder_tree_returns_when_a_child_points_back_at_its_parent() {
         vec!["/loop".to_string(), "/loop/child".to_string()]
     );
 }
+
+struct ColdRawPreviewProcessor;
+
+#[async_trait::async_trait]
+impl gallery_core::image::ImageProcessor for ColdRawPreviewProcessor {
+    async fn convert_image(
+        &self,
+        path: &Path,
+        _thumb_dir: &str,
+    ) -> gallery_core::models::Result<gallery_core::models::PhotoMetadata> {
+        Ok(gallery_core::models::PhotoMetadata {
+            metadata: FileMetadata {
+                name: path.file_name().unwrap().to_string_lossy().to_string(),
+                modified: 10,
+                created: 10,
+                size: 30,
+            },
+            thumbnail_path: "/thumbs/raw.webp".to_string(),
+            path: path.to_string_lossy().to_string(),
+            sidecar_path: None,
+            preview_path: Some("/thumbs/raw-preview.webp".to_string()),
+            exif: None,
+            is_raw: true,
+        })
+    }
+
+    async fn read_exif(
+        &self,
+        _file_path: &Path,
+    ) -> gallery_core::models::Result<Option<gallery_core::models::ExifInfo>> {
+        Ok(None)
+    }
+
+    async fn ensure_decoded_preview(
+        &self,
+        _source: &Path,
+        _cache_dir: &Path,
+    ) -> gallery_core::models::Result<std::path::PathBuf> {
+        Err(gallery_core::models::GalleryError::Image(
+            "RAW containers must go through materialization".to_string(),
+        ))
+    }
+}
+
+#[tokio::test]
+async fn cold_raw_preview_uses_materialization_not_raw_image_open() {
+    let fs = Arc::new(FakeFileSystem {
+        files: Mutex::new(vec![(
+            PathBuf::from("/pics/shot.CR2"),
+            FileMetadata {
+                name: "shot.CR2".to_string(),
+                modified: 10,
+                created: 10,
+                size: 30,
+            },
+        )]),
+        copied: Mutex::new(vec![]),
+    });
+    let service = GalleryService::new(
+        Arc::new(FakePhotoRepository {
+            photos: Mutex::new(vec![]),
+        }),
+        Arc::new(ColdRawPreviewProcessor),
+        fs,
+        Arc::new(FakeBenchmarkLogger),
+        tokio::runtime::Handle::current(),
+        Arc::new(FakeEventHub),
+    );
+
+    let preview = service
+        .get_or_create_preview(Path::new("/pics/shot.CR2"), "/thumbs")
+        .await
+        .expect("cold RAW must render through materialization");
+    assert_eq!(preview, "/thumbs/raw-preview.webp");
+}
