@@ -247,11 +247,7 @@ impl ImageWorkScheduler {
                 return Err(GalleryError::Unknown("image job panicked".to_string()));
             }
         };
-        let boxed: JobFuture = Box::pin(async move {
-            // Await the user future directly; poll-time panics are handled in
-            // the worker via `catch_unwind`.
-            future.await
-        });
+        let boxed: JobFuture = Box::pin(future);
 
         let (tx, rx) = oneshot::channel();
         {
