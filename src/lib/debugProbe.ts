@@ -1,8 +1,10 @@
 /**
- * Temporary Favourites/nav freeze probe. Writes to the native log and console
- * so a stuck UI still leaves a trail in the tauri terminal.
+ * Opt-in diagnostics probe for grid, viewer, and navigation stalls. Writes to
+ * the console and the native log so a frozen UI still leaves a trail.
  *
- * Enable with localStorage.lixa_debug = '1' (or always on in DEV).
+ * Enable with localStorage.lixa_debug = '1' and reload. Off by default,
+ * including in dev, so a probe session never adds timers, listeners, or log
+ * traffic to a performance measurement.
  */
 import { debug as logDebug, info as logInfo, warn as logWarn } from './logger';
 
@@ -10,7 +12,6 @@ const STORAGE_KEY = 'lixa_debug';
 
 export function debugEnabled(): boolean {
   if (typeof window === 'undefined') return false;
-  if (import.meta.env.DEV) return true;
   try {
     return window.localStorage.getItem(STORAGE_KEY) === '1';
   } catch {
