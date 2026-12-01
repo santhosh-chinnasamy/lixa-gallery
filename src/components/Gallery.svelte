@@ -82,6 +82,10 @@
   // The filtered input array the order was projected from. Identity is the
   // "order inputs unchanged" signal: patches mutate slots, not this array.
   let orderedIncoming: PhotoMetadata[] | null = null;
+  // Cheap scroll key. Only a full re-projection can change membership/order;
+  // thumbnail/EXIF patches take the remapOrder fast path and never re-scan.
+  let lastOrderKey = '';
+  let structureChanged = false;
 
   let processedPhotos = $derived.by(() => {
     // In-place thumbnail patches keep the photos array identity. This counter
@@ -118,6 +122,7 @@
     if (orderUnchanged) {
       const next = remapOrder(orderedPhotos!, incoming, orderedIncomingIndex);
       if (next !== orderedPhotos) orderedPhotos = next;
+      structureChanged = false;
       return next;
     }
 
@@ -136,6 +141,9 @@
     );
     orderedIncoming = incoming;
     appliedSort = { sortBy: sortByNow, sortOrder: sortOrderNow };
+    const orderKey = next.map((photo) => photo.path).join('\n');
+    structureChanged = orderKey !== lastOrderKey;
+    if (structureChanged) lastOrderKey = orderKey;
     return next;
   });
 
@@ -380,13 +388,14 @@
     };
   });
 
-  // Explicitly watch for photo array changes to force scroll to top
-  let listKey = $derived(photoList.map((photo) => photo.path).join('\n'));
-  let seenListKey = '';
-
+  // Reset only when displayed membership/order changes. Thumbnail and EXIF
+  // patches stay on remapOrder; no key is rebuilt on thumbnail batches.
   $effect(() => {
-    if (listKey === seenListKey) return;
-    seenListKey = listKey;
+    // processedPhotos triggers this effect; reset only on a full re-projection
+    // whose displayed path order actually changed. No key is rebuilt here.
+    void processedPhotos;
+    if (!structureChanged) return;
+    structureChanged = false;
     activeIndex = 0;
     const el = galleryContainer;
     if (el) {
