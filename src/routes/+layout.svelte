@@ -11,7 +11,12 @@
   import { probe } from '$lib/debugProbe';
   import ErrorToast from '../components/common/ErrorToast.svelte';
   import { initTheme } from '../stores/themeStore';
-  import { folderGeneration, mergePhotoUpdates } from '../stores/galleryStore';
+  import {
+    cullFlags,
+    folderGeneration,
+    mergePhotoUpdates,
+  } from '../stores/galleryStore';
+  import { isTextEntry, shortcutMatches } from '$lib/shortcuts';
   import type { PhotoMetadata, PhotosUpdatedEvent } from '../types/photo';
   import type { Snippet } from 'svelte';
   import { get } from 'svelte/store';
@@ -90,6 +95,18 @@
 
   const handleKeydown = (event: KeyboardEvent) => {
     try {
+      if (!isTextEntry(event.target)) {
+        if (shortcutMatches(event, 'undo')) {
+          event.preventDefault();
+          cullFlags.undo();
+          return;
+        }
+        if (shortcutMatches(event, 'redo')) {
+          event.preventDefault();
+          cullFlags.redo();
+          return;
+        }
+      }
       const action = keyboardActions[event.key];
       if (action) action();
     } catch (error) {

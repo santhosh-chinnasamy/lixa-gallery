@@ -1,5 +1,6 @@
 <script lang="ts">
   import CircleAlert from '@lucide/svelte/icons/circle-alert';
+  import Info from '@lucide/svelte/icons/info';
   import X from '@lucide/svelte/icons/x';
   import { toasts } from '../../stores/toastStore';
 
@@ -16,11 +17,18 @@
     aria-label="Notifications"
   >
     {#each $toasts as toast (toast.id)}
+      {@const info = toast.tone === 'info'}
       <div
-        class="pointer-events-auto flex items-start gap-3 rounded-xl border border-destructive/30 bg-background px-4 py-3 text-sm shadow-lg"
-        role="alert"
+        class="pointer-events-auto flex items-start gap-3 rounded-xl border bg-background px-4 py-3 text-sm shadow-lg {info
+          ? 'border-border'
+          : 'border-destructive/30'}"
+        role={info ? 'status' : 'alert'}
       >
-        <CircleAlert size={18} class="mt-0.5 shrink-0 text-destructive" />
+        {#if info}
+          <Info size={18} class="mt-0.5 shrink-0 text-muted-foreground" />
+        {:else}
+          <CircleAlert size={18} class="mt-0.5 shrink-0 text-destructive" />
+        {/if}
         <p class="min-w-0 flex-1 break-words text-foreground">
           {toast.message}
         </p>
