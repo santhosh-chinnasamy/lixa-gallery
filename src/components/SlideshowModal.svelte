@@ -22,6 +22,7 @@
     shortcutMatches,
   } from '$lib/shortcuts';
   import Flag from '@lucide/svelte/icons/flag';
+  import Undo2 from '@lucide/svelte/icons/undo-2';
   import Play from '@lucide/svelte/icons/play';
   import Pause from '@lucide/svelte/icons/pause';
   import SkipForward from '@lucide/svelte/icons/skip-forward';
@@ -51,7 +52,7 @@
   } = $props();
 
   // Playback configuration
-  const intervalOptions = [2, 3, 5, 8, 10];
+  const intervalOptions = [2, 3, 4, 5, 8, 10];
   let intervalSeconds = $state(4);
   let isPlaying = $state(true);
   let isShuffle = $state(false);
@@ -79,10 +80,13 @@
   // Full-res preload cache. Cap and release so a long show cannot retain
   // every decoded frame in WebKit.
   type PreloadSlot = { img: HTMLImageElement; revoke: () => void };
-  const preloadedImages = new LruCache<PreloadSlot>(VIEWER_PRELOAD_LIMIT, (slot) => {
-    slot.img.src = '';
-    slot.revoke();
-  });
+  const preloadedImages = new LruCache<PreloadSlot>(
+    VIEWER_PRELOAD_LIMIT,
+    (slot) => {
+      slot.img.src = '';
+      slot.revoke();
+    },
+  );
 
   // Derive current photo
   const currentPhoto = $derived.by(() => {
@@ -99,7 +103,25 @@
       ? ($cullFlags.get(currentPhoto.path) ?? 'unflagged')
       : 'unflagged',
   );
-  const isFavourite = $derived(cullFlag === 'picked');
+  const isPicked = $derived(cullFlag === 'picked');
+  let markFeedback = $state<{
+    label: 'Picked' | 'Rejected' | 'Unflagged';
+    kind: 'pick' | 'reject' | 'unflag';
+  } | null>(null);
+  let markFeedbackTimeout: ReturnType<typeof setTimeout> | null = null;
+
+  function showMarkFeedback(action: CullAction) {
+    if (markFeedbackTimeout) clearTimeout(markFeedbackTimeout);
+    markFeedback =
+      action === 'pick'
+        ? { label: 'Picked', kind: 'pick' }
+        : action === 'reject'
+          ? { label: 'Rejected', kind: 'reject' }
+          : { label: 'Unflagged', kind: 'unflag' };
+    markFeedbackTimeout = setTimeout(() => {
+      markFeedback = null;
+    }, 550);
+  }
 
   const displayIndex = $derived(
     isShuffle ? shuffleIndex + 1 : currentIndex + 1,
@@ -379,6 +401,7 @@
 
   async function mark(action: CullAction, advance: boolean) {
     if (!currentPhoto) return;
+    showMarkFeedback(action);
     const path = currentPhoto.path;
     const index = currentIndex;
     await cullFlags.apply(path, action);
@@ -396,7 +419,7 @@
     }
   }
 
-  function toggleFavorite() {
+  function togglePick() {
     mark('pick', true);
   }
 
@@ -467,55 +490,66 @@
 
     if (shortcutMatches(event, 'play-pause')) {
       event.preventDefault();
+      event.stopPropagation();
       togglePlayPause();
       return;
     }
     if (shortcutMatches(event, 'slide-next')) {
       event.preventDefault();
+      event.stopPropagation();
       nextSlide();
       return;
     }
     if (shortcutMatches(event, 'slide-prev')) {
       event.preventDefault();
+      event.stopPropagation();
       prevSlide();
       return;
     }
     if (shortcutMatches(event, 'pick')) {
       event.preventDefault();
+      event.stopPropagation();
       mark('pick', true);
       return;
     }
     if (shortcutMatches(event, 'reject')) {
       event.preventDefault();
+      event.stopPropagation();
       mark('reject', true);
       return;
     }
     if (shortcutMatches(event, 'unflag')) {
       event.preventDefault();
+      event.stopPropagation();
       mark('unflag', true);
       return;
     }
     if (shortcutMatches(event, 'shuffle')) {
       event.preventDefault();
+      event.stopPropagation();
       toggleShuffle();
       return;
     }
     if (shortcutMatches(event, 'repeat')) {
       event.preventDefault();
+      event.stopPropagation();
       toggleLoop();
       return;
     }
     if (shortcutMatches(event, 'info')) {
       event.preventDefault();
+      event.stopPropagation();
       showInfo = !showInfo;
       return;
     }
     if (event.key === 'F11') {
+      event.stopPropagation();
       isFullscreen = !isFullscreen;
       return;
     }
     if (shortcutMatches(event, 'close')) {
       event.preventDefault();
+      event.stopPropagation();
       handleClose();
       return;
     }
@@ -571,6 +605,11 @@
           clearTimeout(loadSafetyTimeout);
           loadSafetyTimeout = null;
         }
+        if (markFeedbackTimeout) {
+          clearTimeout(markFeedbackTimeout);
+          markFeedbackTimeout = null;
+        }
+        markFeedback = null;
         preloadedImages.clear();
         progress = 0;
         elapsedBeforePause = 0;
@@ -583,6 +622,7 @@
     if (rafId) cancelAnimationFrame(rafId);
     if (hudTimeoutRef) clearTimeout(hudTimeoutRef);
     if (loadSafetyTimeout) clearTimeout(loadSafetyTimeout);
+    if (markFeedbackTimeout) clearTimeout(markFeedbackTimeout);
     preloadedImages.clear();
   });
 
@@ -598,7 +638,7 @@
 {#if open && photos.length > 0}
   <div
     class={cn(
-      'fixed inset-0 z-50 flex select-none flex-col justify-between overflow-hidden bg-black transition-colors duration-500',
+      'fixed inset-0 z-50 flex select-none flex-col justify-between overflow-hidden bg-[#0e0e0e]',
       !showHUD && 'cursor-none',
     )}
     role="dialog"
@@ -611,10 +651,10 @@
   >
     <!-- Top Countdown Progress Line -->
     <div
-      class="absolute left-0 right-0 top-0 z-30 h-1 overflow-hidden bg-white/10"
+      class="absolute left-0 right-0 top-0 z-30 h-1 overflow-hidden bg-[#2e2e2e]"
     >
       <div
-        class="h-full bg-primary/80 transition-none"
+        class="h-full bg-[#c4a574] transition-none"
         style="width: {progress}%;"
       ></div>
     </div>
@@ -622,14 +662,14 @@
     <!-- Top Bar: Navigation Info, Speed & Controls -->
     <header
       class={cn(
-        'absolute left-0 right-0 top-0 z-20 flex items-center justify-between bg-gradient-to-b from-black/80 via-black/40 to-transparent p-4 transition-opacity duration-300 sm:p-6',
+        'absolute left-0 right-0 top-0 z-20 flex items-center justify-between p-4 transition-opacity duration-300 sm:p-6',
         showHUD ? 'opacity-100' : 'pointer-events-none opacity-0',
       )}
     >
       <div class="flex items-center gap-3">
         <!-- Slide Counter -->
         <span
-          class="rounded-full bg-white/15 px-3 py-1 font-mono text-xs font-semibold text-white/90 shadow-sm backdrop-blur-md"
+          class="rounded-sm border border-[#2e2e2e] bg-[#1c1c1c]/95 px-2.5 py-1 text-xs font-medium tabular-nums text-[#ededed]"
         >
           {displayIndex} / {photos.length}
         </span>
@@ -637,7 +677,7 @@
         <!-- Filename & Details -->
         {#if currentPhoto}
           <div class="hidden max-w-md truncate sm:block">
-            <p class="truncate text-sm font-medium text-white/90">
+            <p class="truncate text-sm font-medium text-[#ededed]">
               {currentPhoto.metadata.name}
             </p>
           </div>
@@ -651,8 +691,8 @@
           size="icon"
           onclick={() => (showInfo = !showInfo)}
           class={cn(
-            'h-9 w-9 rounded-full text-white/80 hover:bg-white/20 hover:text-white',
-            showInfo && 'bg-white/20 text-white',
+            'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-[#9a9a9a] transition-colors hover:bg-[#2e2e2e] hover:text-[#ededed] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c4a574]',
+            showInfo && 'bg-[#2e2e2e] text-[#ededed] hover:bg-[#2e2e2e]',
           )}
           aria-label="Toggle Image Information (I)"
           title="Toggle Image Info (I)"
@@ -665,7 +705,7 @@
           variant="ghost"
           size="icon"
           onclick={toggleFullscreen}
-          class="h-9 w-9 rounded-full text-white/80 hover:bg-white/20 hover:text-white"
+          class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-[#9a9a9a] transition-colors hover:bg-[#2e2e2e] hover:text-[#ededed] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c4a574]"
           aria-label="Toggle Fullscreen (F11)"
           title="Toggle Fullscreen (F11)"
         >
@@ -681,7 +721,7 @@
           variant="ghost"
           size="icon"
           onclick={handleClose}
-          class="h-9 w-9 rounded-full bg-white/10 text-white hover:bg-red-500/80 hover:text-white"
+          class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm border border-[#2e2e2e] bg-[#1c1c1c]/95 text-[#ededed] transition-colors hover:bg-[#2e2e2e] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c4a574]"
           aria-label="Close Slideshow (Esc)"
           title="Close Slideshow (Esc)"
         >
@@ -707,11 +747,49 @@
         }
       }}
     >
+      {#if cullFlag === 'picked'}
+        <div
+          class="pointer-events-none absolute left-3 top-3 z-20 flex items-center gap-1.5 rounded-md border border-[#2e2e2e] bg-[#1c1c1c]/95 px-2.5 py-1 text-xs font-medium text-[#d45959]"
+        >
+          <Flag size={13} class="fill-[#d45959]" />
+          Picked
+        </div>
+      {:else if cullFlag === 'rejected'}
+        <div
+          class="pointer-events-none absolute left-3 top-3 z-20 flex items-center gap-1.5 rounded-md border border-[#2e2e2e] bg-[#1c1c1c]/95 px-2.5 py-1 text-xs font-medium text-[#9a9a9a]"
+        >
+          <X size={13} />
+          Rejected
+        </div>
+      {/if}
+
+      {#if markFeedback}
+        <div
+          class="pointer-events-none absolute inset-0 z-30 flex items-center justify-center"
+          in:fade={{ duration: 120 }}
+          out:fade={{ duration: 180 }}
+        >
+          <div
+            class="flex items-center gap-2 rounded-md border border-[#2e2e2e] bg-[#1c1c1c]/95 px-4 py-2 text-sm font-medium text-[#ededed]"
+          >
+            {#if markFeedback.kind === 'pick'}
+              <Flag size={16} class="fill-[#d45959] text-[#d45959]" />
+              <span class="text-[#d45959]">{markFeedback.label}</span>
+            {:else if markFeedback.kind === 'reject'}
+              <X size={16} />
+              <span>{markFeedback.label}</span>
+            {:else}
+              <span>{markFeedback.label}</span>
+            {/if}
+          </div>
+        </div>
+      {/if}
+
       <!-- Edge Navigation Chevrons -->
       <button
         type="button"
         class={cn(
-          'absolute left-4 top-1/2 z-20 -translate-y-1/2 rounded-full border border-white/10 bg-black/50 p-3 text-white/80 backdrop-blur-md transition-all duration-300 hover:scale-110 hover:bg-black/80 hover:text-white',
+          'absolute left-4 top-1/2 z-20 -translate-y-1/2 rounded-md border border-[#2e2e2e] bg-[#1c1c1c]/95 p-2 text-[#9a9a9a] transition-colors hover:text-[#ededed] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c4a574]',
           showHUD ? 'opacity-100' : 'pointer-events-none opacity-0',
         )}
         onmouseenter={() => pauseTimer()}
@@ -734,7 +812,7 @@
       <button
         type="button"
         class={cn(
-          'absolute right-4 top-1/2 z-20 -translate-y-1/2 rounded-full border border-white/10 bg-black/50 p-3 text-white/80 backdrop-blur-md transition-all duration-300 hover:scale-110 hover:bg-black/80 hover:text-white',
+          'absolute right-4 top-1/2 z-20 -translate-y-1/2 rounded-md border border-[#2e2e2e] bg-[#1c1c1c]/95 p-2 text-[#9a9a9a] transition-colors hover:text-[#ededed] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c4a574]',
           showHUD ? 'opacity-100' : 'pointer-events-none opacity-0',
         )}
         onmouseenter={() => pauseTimer()}
@@ -772,7 +850,7 @@
             />
           {:else}
             <div
-              class="absolute inset-0 z-10 flex items-center justify-center px-8 text-center text-white"
+              class="absolute inset-0 z-10 flex items-center justify-center px-8 text-center text-[#ededed]"
               in:fade={{ duration: 400 }}
               out:fade={{ duration: 400 }}
             >
@@ -785,44 +863,44 @@
       <!-- Detailed Info Overlay Card -->
       {#if showInfo && currentPhoto}
         <div
-          class="absolute bottom-24 left-6 z-20 max-w-sm rounded-xl border border-border bg-background/95 p-4 text-foreground shadow-2xl backdrop-blur-xl"
+          class="absolute bottom-24 left-6 z-20 max-w-sm rounded-md border border-[#2e2e2e] bg-[#1c1c1c] p-4 text-[#ededed]"
           in:fade={{ duration: 150 }}
           out:fade={{ duration: 100 }}
         >
           <div
-            class="mb-2 flex items-center justify-between border-b border-border pb-2"
+            class="mb-2 flex items-center justify-between border-b border-[#2e2e2e] pb-2"
           >
             <span
-              class="text-xs font-semibold uppercase tracking-wider text-muted-foreground"
+              class="text-xs font-semibold uppercase tracking-wider text-[#9a9a9a]"
             >
               Photo Info
             </span>
-            <span class="text-[11px] capitalize text-muted-foreground">
+            <span class="text-[11px] capitalize text-[#9a9a9a]">
               {formatLabel(currentPhoto)}
             </span>
           </div>
           <div class="space-y-1.5 text-xs">
-            <p class="truncate font-medium text-foreground">
+            <p class="truncate font-medium text-[#ededed]">
               {currentPhoto.metadata.name}
             </p>
-            <div class="flex justify-between text-muted-foreground">
+            <div class="flex justify-between text-[#9a9a9a]">
               <span>Size:</span>
-              <span class="font-mono text-foreground"
+              <span class="font-mono text-[#ededed]"
                 >{formatBytes(currentPhoto.metadata.size)}</span
               >
             </div>
             {#if currentPhoto.exif?.camera}
-              <div class="flex justify-between gap-4 text-muted-foreground">
+              <div class="flex justify-between gap-4 text-[#9a9a9a]">
                 <span>Camera:</span>
-                <span class="truncate text-foreground"
+                <span class="truncate text-[#ededed]"
                   >{currentPhoto.exif.camera}</span
                 >
               </div>
             {/if}
             {#if currentPhoto.exif?.shutter || currentPhoto.exif?.aperture || currentPhoto.exif?.iso}
-              <div class="flex justify-between gap-4 text-muted-foreground">
+              <div class="flex justify-between gap-4 text-[#9a9a9a]">
                 <span>Exposure:</span>
-                <span class="truncate text-foreground">
+                <span class="truncate text-[#ededed]">
                   {[
                     currentPhoto.exif?.shutter,
                     currentPhoto.exif?.aperture,
@@ -837,21 +915,21 @@
               </div>
             {/if}
             {#if currentPhoto.exif?.date}
-              <div class="flex justify-between gap-4 text-muted-foreground">
+              <div class="flex justify-between gap-4 text-[#9a9a9a]">
                 <span>Taken:</span>
-                <span class="text-foreground">{currentPhoto.exif.date}</span>
+                <span class="text-[#ededed]">{currentPhoto.exif.date}</span>
               </div>
             {/if}
-            <div class="flex justify-between text-muted-foreground">
+            <div class="flex justify-between text-[#9a9a9a]">
               <span>Modified:</span>
-              <span class="text-foreground">
+              <span class="text-[#ededed]">
                 {new Intl.DateTimeFormat(undefined, {
                   dateStyle: 'medium',
                   timeStyle: 'short',
                 }).format(new Date(currentPhoto.metadata.modified * 1000))}
               </span>
             </div>
-            <div class="truncate pt-1 text-[11px] text-muted-foreground/80">
+            <div class="truncate pt-1 text-[11px] text-[#9a9a9a]">
               {currentPhoto.path}
             </div>
           </div>
@@ -881,14 +959,14 @@
       aria-label="Slideshow Controls"
     >
       <div
-        class="flex flex-wrap items-center justify-center gap-1.5 rounded-full border border-white/15 bg-black/75 px-4 py-2 text-white shadow-2xl backdrop-blur-2xl sm:gap-2"
+        class="flex flex-wrap items-center justify-center gap-1.5 rounded-md border border-[#2e2e2e] bg-[#1c1c1c]/95 px-3 py-1.5 text-[#ededed] sm:gap-2"
       >
         <!-- Previous Button -->
         <Button
           variant="ghost"
           size="icon"
           onclick={prevSlide}
-          class="h-9 w-9 rounded-full text-white/80 hover:bg-white/20 hover:text-white"
+          class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-[#9a9a9a] transition-colors hover:bg-[#2e2e2e] hover:text-[#ededed] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c4a574]"
           aria-label="Previous Slide (Left Arrow)"
           title="Previous Slide (←)"
         >
@@ -900,7 +978,7 @@
           variant="ghost"
           size="icon"
           onclick={togglePlayPause}
-          class="h-10 w-10 rounded-full bg-white/20 text-white transition-transform hover:scale-105 hover:bg-white/30"
+          class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-sm bg-[#2e2e2e] text-[#ededed] transition-colors hover:bg-[#2e2e2e] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c4a574]"
           aria-label={isPlaying
             ? 'Pause Slideshow (Space)'
             : 'Play Slideshow (Space)'}
@@ -918,17 +996,19 @@
           variant="ghost"
           size="icon"
           onclick={nextSlide}
-          class="h-9 w-9 rounded-full text-white/80 hover:bg-white/20 hover:text-white"
+          class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-[#9a9a9a] transition-colors hover:bg-[#2e2e2e] hover:text-[#ededed] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c4a574]"
           aria-label="Next Slide (Right Arrow)"
           title="Next Slide (→)"
         >
           <SkipForward size={17} />
         </Button>
 
-        <div class="mx-1 h-5 w-px bg-white/20"></div>
+        <div class="mx-1 h-5 w-px bg-[#2e2e2e]" aria-hidden="true"></div>
 
         <!-- Speed / Interval Selector -->
-        <div class="flex items-center rounded-full bg-white/10 p-0.5">
+        <div
+          class="flex items-center rounded-sm border border-[#2e2e2e] bg-[#0e0e0e] p-0.5"
+        >
           {#each intervalOptions as sec}
             <button
               type="button"
@@ -939,10 +1019,10 @@
                 startTime = performance.now();
               }}
               class={cn(
-                'rounded-full px-2 py-0.5 text-xs font-semibold transition-all',
+                'rounded-sm px-2 py-0.5 text-xs font-medium tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c4a574]',
                 intervalSeconds === sec
-                  ? 'shadow-xs bg-white font-bold text-black'
-                  : 'text-white/70 hover:text-white',
+                  ? 'bg-[#c4a574] font-semibold text-[#0e0e0e]'
+                  : 'text-[#9a9a9a] hover:text-[#ededed]',
               )}
               title={`Slide duration: ${sec} seconds`}
             >
@@ -951,7 +1031,7 @@
           {/each}
         </div>
 
-        <div class="mx-1 h-5 w-px bg-white/20"></div>
+        <div class="mx-1 h-5 w-px bg-[#2e2e2e]" aria-hidden="true"></div>
 
         <!-- Shuffle Button -->
         <Button
@@ -959,10 +1039,8 @@
           size="icon"
           onclick={toggleShuffle}
           class={cn(
-            'h-9 w-9 rounded-full transition-all',
-            isShuffle
-              ? 'bg-primary/30 text-primary hover:bg-primary/40'
-              : 'text-white/70 hover:bg-white/20 hover:text-white',
+            'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-[#9a9a9a] transition-colors hover:bg-[#2e2e2e] hover:text-[#ededed] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c4a574]',
+            isShuffle && 'bg-[#2e2e2e] text-[#ededed] hover:bg-[#2e2e2e]',
           )}
           aria-label="Toggle Shuffle (S)"
           title={isShuffle ? 'Shuffle Active (S)' : 'Shuffle Disabled (S)'}
@@ -977,10 +1055,8 @@
           size="icon"
           onclick={toggleLoop}
           class={cn(
-            'h-9 w-9 rounded-full transition-all',
-            isLoop
-              ? 'bg-primary/30 text-primary hover:bg-primary/40'
-              : 'text-white/70 hover:bg-white/20 hover:text-white',
+            'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-[#9a9a9a] transition-colors hover:bg-[#2e2e2e] hover:text-[#ededed] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c4a574]',
+            isLoop && 'bg-[#2e2e2e] text-[#ededed] hover:bg-[#2e2e2e]',
           )}
           aria-label="Toggle Loop (R)"
           title={isLoop ? 'Loop Active (R)' : 'Loop Disabled (R)'}
@@ -989,24 +1065,23 @@
           <Repeat size={16} />
         </Button>
 
-        <div class="mx-1 h-5 w-px bg-white/20"></div>
+        <div class="mx-1 h-5 w-px bg-[#2e2e2e]" aria-hidden="true"></div>
 
         <!-- Pick Button -->
         <Button
           variant="ghost"
           size="icon"
-          onclick={toggleFavorite}
+          onclick={togglePick}
           class={cn(
-            'h-9 w-9 rounded-full transition-all',
-            isFavourite
-              ? 'bg-red-500/25 text-red-400 hover:bg-red-500/35'
-              : 'text-white/70 hover:bg-white/20 hover:text-red-400',
+            'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-[#9a9a9a] transition-colors hover:bg-[#2e2e2e] hover:text-[#ededed] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c4a574]',
+            isPicked &&
+              'bg-[#2e2e2e] text-[#d45959] hover:bg-[#2e2e2e] hover:text-[#d45959]',
           )}
-          aria-label={isFavourite ? 'Unflag pick (P)' : 'Pick (P)'}
-          title={isFavourite ? 'Picked (P)' : 'Pick (P)'}
-          aria-pressed={isFavourite}
+          aria-label={isPicked ? 'Unflag pick (P)' : 'Pick (P)'}
+          title={isPicked ? 'Picked (P)' : 'Pick (P)'}
+          aria-pressed={isPicked}
         >
-          <Flag size={16} class={isFavourite ? 'fill-current' : ''} />
+          <Flag size={16} class={isPicked ? 'fill-[#d45959]' : ''} />
         </Button>
 
         <Button
@@ -1014,10 +1089,9 @@
           size="icon"
           onclick={toggleReject}
           class={cn(
-            'h-9 w-9 rounded-full transition-all',
-            cullFlag === 'rejected'
-              ? 'bg-white/25 text-white hover:bg-white/35'
-              : 'text-white/70 hover:bg-white/20 hover:text-white',
+            'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-[#9a9a9a] transition-colors hover:bg-[#2e2e2e] hover:text-[#ededed] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c4a574]',
+            cullFlag === 'rejected' &&
+              'bg-[#2e2e2e] text-[#ededed] hover:bg-[#2e2e2e]',
           )}
           aria-label={cullFlag === 'rejected'
             ? 'Unflag reject (X)'
@@ -1026,6 +1100,18 @@
           aria-pressed={cullFlag === 'rejected'}
         >
           <X size={16} />
+        </Button>
+
+        <Button
+          variant="ghost"
+          size="icon"
+          onclick={() => mark('unflag', true)}
+          disabled={cullFlag === 'unflagged'}
+          class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-[#9a9a9a] transition-colors hover:bg-[#2e2e2e] hover:text-[#ededed] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c4a574]"
+          aria-label="Unflag (U)"
+          title="Unflag (U)"
+        >
+          <Undo2 size={16} />
         </Button>
       </div>
     </footer>
