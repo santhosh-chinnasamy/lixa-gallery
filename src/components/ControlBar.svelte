@@ -148,20 +148,8 @@
     </button>
   </div>
 
-  <!-- Right: slideshow, Open Folder, View options -->
+  <!-- Right: Open Folder, View options (slideshow lives in View options) -->
   <div class="flex shrink-0 items-center gap-1.5">
-    {#if canStartSlideshow}
-      <Button
-        onclick={onStartSlideshow}
-        variant="outline"
-        size="icon"
-        class="h-7 w-7 shrink-0 bg-background px-0 text-xs font-medium transition-colors hover:border-primary/50 hover:text-primary"
-        title="Start slideshow (S)"
-        aria-label="Start slideshow"
-      >
-        <Play size={13} class="fill-current" />
-      </Button>
-    {/if}
     <Button
       onclick={() => loadPhotos()}
       variant="outline"
@@ -193,6 +181,25 @@
           role="region"
           aria-label="View options"
         >
+          {#if canStartSlideshow}
+            <button
+              type="button"
+              class="flex h-8 w-full items-center gap-2 rounded-md border px-2.5 text-xs font-medium transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c4a574]"
+              onclick={() => {
+                showViewOptions = false;
+                onStartSlideshow?.();
+              }}
+              aria-label="Start slideshow (S)"
+              title="Start slideshow (S)"
+            >
+              <Play size={13} class="fill-current" />
+              <span class="flex-1 text-left">Start slideshow</span>
+              <span class="text-[11px] tabular-nums text-muted-foreground"
+                >S</span
+              >
+            </button>
+          {/if}
+
           <div class="space-y-1.5">
             <Label for="view-options-search" class="text-xs font-medium"
               >Search</Label
