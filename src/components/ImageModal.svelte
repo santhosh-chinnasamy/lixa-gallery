@@ -269,11 +269,11 @@
   }
 
   function toggleFavorite() {
-    if (selectedImage) mark('pick', false);
+    if (selectedImage) mark('pick', true);
   }
 
   function toggleReject() {
-    if (selectedImage) mark('reject', false);
+    if (selectedImage) mark('reject', true);
   }
 
   function showPrevious() {

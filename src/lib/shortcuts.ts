@@ -219,7 +219,7 @@ const CONTEXT_LABEL: Record<ShortcutContext, string> = {
   grid: 'Grid',
   viewer: 'Viewer',
   slideshow: 'Slideshow',
-  favourites: 'Favourites',
+  favourites: 'Picks',
 };
 
 export function contextLabel(context: ShortcutContext): string {

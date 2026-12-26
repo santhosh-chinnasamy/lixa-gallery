@@ -6,7 +6,7 @@
   import { mediaUrl, pageIsHttpOrigin } from '$lib/protocolImage';
   import { cullFlags, gridFit } from '../stores/galleryStore';
   import Filename from './Filename.svelte';
-  import Heart from '@lucide/svelte/icons/heart';
+  import Flag from '@lucide/svelte/icons/flag';
   import X from '@lucide/svelte/icons/x';
   import type { PhotoMetadata } from '../types/photo';
   import type { CullFlag } from '../lib/cull';
@@ -224,7 +224,7 @@
       {#if isRejected && !isPicked}
         <X size={16} />
       {:else}
-        <Heart size={16} class={isPicked ? 'fill-current' : ''} />
+        <Flag size={16} class={isPicked ? 'fill-current' : ''} />
       {/if}
     </button>
 

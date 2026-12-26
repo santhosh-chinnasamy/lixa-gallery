@@ -114,7 +114,7 @@
     <DialogHeader>
       <DialogTitle class="flex items-center gap-2">
         <Download class="h-5 w-5 text-primary" />
-        Export Favourites
+        Export Picks
       </DialogTitle>
       <DialogDescription>
         Choose which folder(s) to export and configure your output options.
