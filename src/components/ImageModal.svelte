@@ -49,6 +49,7 @@
   import SlideshowModal from './SlideshowModal.svelte';
   import { page } from '$app/state';
   import type { PhotoMetadata } from '../types/photo';
+  import { t } from '$lib/i18n';
 
   // Props using Svelte 5 props rune
   let {
@@ -864,7 +865,7 @@
     class="fixed inset-0 z-50 flex items-center justify-center bg-[#0e0e0e] p-0"
     role="dialog"
     aria-modal="true"
-    aria-label="Image preview"
+    aria-label={t('viewer.imagePreview')}
     tabindex="-1"
     onclick={handleBackdropClick}
     onmousemove={resetUITimer}
@@ -1022,6 +1023,7 @@
               variant="ghost"
               size="icon"
               class="h-8 w-8 text-[#9a9a9a] hover:text-[#ededed] focus-visible:ring-1 focus-visible:ring-[#c4a574]"
+              aria-label={t('viewer.closeInfoPanel')}
               onclick={toggleInfo}
             >
               <X size={16} />

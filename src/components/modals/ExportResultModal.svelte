@@ -13,6 +13,7 @@
   import CircleCheck from '@lucide/svelte/icons/circle-check';
   import FolderOpen from '@lucide/svelte/icons/folder-open';
   import type { ExportReport } from '../../types/photo';
+  import { t } from '$lib/i18n';
 
   let {
     open = $bindable(false),
@@ -31,34 +32,50 @@
   let openError = $state('');
 
   const transferred = $derived(report ? report.copied + report.renamed : 0);
-  const transferLabel = $derived(mode === 'move' ? 'Moved' : 'Copied');
+  const transferLabel = $derived(
+    mode === 'move' ? t('exportResult.moved') : t('exportResult.copied'),
+  );
   const hasFailures = $derived((report?.failed ?? 0) > 0);
   const cancelled = $derived(report?.cancelled ?? false);
 
   const summaryStrip = $derived.by(() => {
     if (!report) return '';
-    const base = `${transferLabel} ${report.copied} · Skipped ${report.skipped} · Failed ${report.failed}`;
-    return report.renamed > 0 ? `${base} · Renamed ${report.renamed}` : base;
+    const params = {
+      transfer: transferLabel,
+      copied: report.copied,
+      skipped: report.skipped,
+      failed: report.failed,
+    };
+    return report.renamed > 0
+      ? t('exportResult.summaryStripRenamed', {
+          ...params,
+          renamed: report.renamed,
+        })
+      : t('exportResult.summaryStrip', params);
   });
 
   const title = $derived.by(() => {
-    if (!report) return 'Export complete';
-    if (cancelled) return 'Export cancelled';
-    if (!hasFailures) return 'Export complete';
-    if (transferred === 0 && report.skipped === 0) return 'Export failed';
-    return 'Export finished with errors';
+    if (!report) return t('exportResult.titleComplete');
+    if (cancelled) return t('exportResult.titleCancelled');
+    if (!hasFailures) return t('exportResult.titleComplete');
+    if (transferred === 0 && report.skipped === 0)
+      return t('exportResult.titleFailed');
+    return t('exportResult.titleFinishedWithErrors');
   });
 
   const summary = $derived.by(() => {
     if (!report) return '';
     if (cancelled) {
-      return `Stopped after ${transferred} of ${report.total} files. Counts below are only what finished before the stop.`;
+      return t('exportResult.summaryCancelled', {
+        transferred,
+        total: report.total,
+      });
     }
-    if (!hasFailures) return 'The files are in the folder below.';
+    if (!hasFailures) return t('exportResult.summaryComplete');
     if (transferred === 0 && report.skipped === 0) {
-      return 'Nothing was exported. Each file is listed with the reason it failed.';
+      return t('exportResult.summaryFailedAll');
     }
-    return 'Some files were not exported. Each failure is listed with the reason.';
+    return t('exportResult.summaryPartial');
   });
 
   $effect(() => {
@@ -67,7 +84,7 @@
 
   function fileLabel(path: string): string {
     const trimmed = path.trim();
-    if (!trimmed) return 'Export';
+    if (!trimmed) return t('exportResult.exportFallbackLabel');
     const parts = trimmed.split(/[/\\]/);
     return parts[parts.length - 1] || trimmed;
   }
@@ -118,19 +135,25 @@
             </dd>
           </div>
           <div class="flex items-baseline justify-between gap-3 px-3 py-2">
-            <dt class="text-xs text-muted-foreground">Renamed</dt>
+            <dt class="text-xs text-muted-foreground">
+              {t('exportResult.renamed')}
+            </dt>
             <dd class="text-sm font-semibold tabular-nums text-foreground">
               {report.renamed}
             </dd>
           </div>
           <div class="flex items-baseline justify-between gap-3 px-3 py-2">
-            <dt class="text-xs text-muted-foreground">Skipped</dt>
+            <dt class="text-xs text-muted-foreground">
+              {t('exportResult.skipped')}
+            </dt>
             <dd class="text-sm font-semibold tabular-nums text-foreground">
               {report.skipped}
             </dd>
           </div>
           <div class="flex items-baseline justify-between gap-3 px-3 py-2">
-            <dt class="text-xs text-muted-foreground">Failed</dt>
+            <dt class="text-xs text-muted-foreground">
+              {t('exportResult.failed')}
+            </dt>
             <dd
               class={`text-sm font-semibold tabular-nums ${
                 report.failed > 0 ? 'text-destructive' : 'text-foreground'
@@ -146,7 +169,7 @@
             <div
               class="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground"
             >
-              Destination
+              {t('exportResult.destination')}
             </div>
             <p
               class="break-all rounded-md border bg-muted/40 px-2.5 py-2 font-mono text-[11px] leading-relaxed text-foreground"
@@ -162,7 +185,7 @@
             <div
               class="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground"
             >
-              Could not export
+              {t('exportResult.couldNotExport')}
             </div>
             <ul
               class="max-h-40 divide-y divide-border overflow-y-auto rounded-md border"
@@ -195,10 +218,10 @@
       {#if destination}
         <Button variant="outline" onclick={openFolder}>
           <FolderOpen class="h-4 w-4" />
-          Open folder
+          {t('exportResult.openFolder')}
         </Button>
       {/if}
-      <Button onclick={handleDone}>Done</Button>
+      <Button onclick={handleDone}>{t('exportResult.done')}</Button>
     </DialogFooter>
   </DialogContent>
 </Dialog>
