@@ -31,7 +31,7 @@
   <div class="flex h-full overflow-hidden bg-background">
     <!-- Main Content Area -->
     <div class="relative flex h-full flex-grow flex-col overflow-hidden">
-      <main class="relative flex-grow overflow-y-auto bg-muted/20 p-4 lg:p-6">
+      <main class="relative flex-grow overflow-y-auto bg-muted/20 p-0">
         {#if $isLoading}
           <div
             class="absolute inset-0 z-20 flex items-start justify-center bg-background/60 pt-12"

@@ -550,7 +550,7 @@
     class="custom-scrollbar flex-1 overflow-y-auto"
     bind:this={galleryContainer}
   >
-    <div class={embedded ? 'h-full p-2' : 'h-full p-6 lg:p-10'}>
+    <div class={embedded ? 'h-full p-2' : 'h-full p-2 lg:p-3'}>
       <!-- Width probe: short element so scroll cannot zero clientWidth. -->
       <div
         bind:this={widthProbe}
@@ -623,7 +623,7 @@
             {@const columnWidth = columns > 0 ? containerWidth / columns : 0}
             <div
               style="position: absolute; top: 0; left: 0; transform: translateY({virtualItem.start}px) translateX({virtualItem.lane *
-                columnWidth}px); width: {columnWidth}px; height: {virtualItem.size}px; padding: 8px; display: flex; justify-content: center; contain: layout style paint;"
+                columnWidth}px); width: {columnWidth}px; height: {virtualItem.size}px; padding: 4px; display: flex; justify-content: center; contain: layout style paint;"
             >
               <div
                 style="width: 100%; max-width: calc(var(--grid-item-size) * 1.5);"
