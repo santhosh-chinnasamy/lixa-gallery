@@ -137,23 +137,34 @@
     offsetY = 0;
   }
 
-  async function mark(action: CullAction, advance: boolean) {
+  function mark(action: CullAction, advance: boolean) {
     if (!selectedImage) return;
     const path = selectedImage.path;
-    const index = photoSource.findIndex((photo) => photo.path === path);
-    await cullFlags.apply(path, action);
-    if (!advance || !get(autoAdvance)) return;
-    await tick();
+    const sourceSnapshot = photoSource;
+    const index = sourceSnapshot.findIndex((photo) => photo.path === path);
+    const shouldAdvance = advance && get(autoAdvance);
+    void cullFlags.apply(path, action, { toggle: !shouldAdvance });
+    if (!shouldAdvance) return;
+
     const updated = photoSource;
+    if (updated.length === 0) {
+      onClose();
+      return;
+    }
     const still = updated.findIndex((photo) => photo.path === path);
     if (still === -1) {
-      if (updated.length === 0) {
-        onClose();
-        return;
-      }
-      selectedImage =
-        updated[Math.min(Math.max(index, 0), updated.length - 1)] ?? null;
-    } else if (still < updated.length - 1) {
+      void tick().then(() => {
+        const latest = photoSource;
+        if (latest.length === 0) {
+          onClose();
+          return;
+        }
+        selectedImage =
+          latest[Math.min(Math.max(index, 0), latest.length - 1)] ?? null;
+      });
+      return;
+    }
+    if (still < updated.length - 1) {
       selectedImage = updated[still + 1];
     }
   }
