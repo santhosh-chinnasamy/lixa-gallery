@@ -126,6 +126,12 @@ export const SHORTCUTS: readonly Shortcut[] = [
     contexts: ['viewer'],
   },
   {
+    id: 'zoom-toggle',
+    label: 'Fit / 1:1 zoom',
+    chords: [['Z']],
+    contexts: ['viewer'],
+  },
+  {
     id: 'info',
     label: 'Photo details',
     chords: [['I']],
@@ -258,6 +264,7 @@ const MATCHERS: Record<string, (event: KeyboardEvent) => boolean> = {
   'zoom-out': (event) =>
     !event.altKey && (event.key === '-' || event.key === '_'),
   'zoom-reset': (event) => !event.altKey && event.key === '0',
+  'zoom-toggle': (event) => plainKey(event, 'z'),
   info: (event) => plainKey(event, 'i'),
   'start-slideshow': (event) => plainKey(event, 's'),
   'play-pause': (event) => plainKey(event, ' '),
