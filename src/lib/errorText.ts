@@ -19,5 +19,5 @@ export function folderOpenError(folderPath: string, error: unknown): string {
 }
 
 export function favouriteToggleError(error: unknown): string {
-  return `Couldn't update favourite. ${errorText(error)}`;
+  return `Couldn't update pick. ${errorText(error)}`;
 }

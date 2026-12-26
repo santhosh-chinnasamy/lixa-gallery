@@ -505,7 +505,12 @@ async function favourites(session) {
   setScenario(SCENARIO_FILE, 'favourites');
   progress('run start favourites');
   await session.start({ fresh: true, cold: false });
-  const favLink = await session.driver.findElements(By.css('a[href="/favourites"]'));
+  let favHref = '/picks';
+  let favLink = await session.driver.findElements(By.css('a[href="/picks"]'));
+  if (!favLink.length) {
+    favHref = '/favourites';
+    favLink = await session.driver.findElements(By.css('a[href="/favourites"]'));
+  }
   if (!favLink.length) {
     record({
       scenario: 'favourites-export',
@@ -519,7 +524,7 @@ async function favourites(session) {
   await openTimed(session, folders.E, 60000);
   const beforePick = await snapshot(session.driver);
   if (!beforePick.hasPickCounter) {
-    const link = await session.driver.findElements(By.css('a[href="/favourites"]'));
+    const link = await session.driver.findElements(By.css(`a[href="${favHref}"]`));
     if (link.length) await link[0].click();
     await sleep(800);
     record({
@@ -535,7 +540,7 @@ async function favourites(session) {
   await pressKeys(session.driver, 'p', 8);
   await sleep(400);
   const before = await snapshot(session.driver);
-  await clickHref(session.driver, '/favourites');
+  await clickHref(session.driver, favHref);
   await sleep(1000);
   const fav = await snapshot(session.driver);
   await session.driver.executeScript(
