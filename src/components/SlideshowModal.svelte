@@ -38,6 +38,7 @@
   import { warn as logWarn } from '$lib/logger';
   import { LruCache, VIEWER_PRELOAD_LIMIT } from '$lib/lruCache';
   import type { PhotoMetadata } from '../types/photo';
+  import { t } from '$lib/i18n';
 
   let {
     photos = [],
@@ -1024,7 +1025,8 @@
                   ? 'bg-[#c4a574] font-semibold text-[#0e0e0e]'
                   : 'text-[#9a9a9a] hover:text-[#ededed]',
               )}
-              title={`Slide duration: ${sec} seconds`}
+              aria-label={t('slideshow.slideDuration', { seconds: sec })}
+              title={t('slideshow.slideDuration', { seconds: sec })}
             >
               {sec}s
             </button>

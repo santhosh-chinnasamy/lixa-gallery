@@ -10,6 +10,7 @@
   import FolderOpenIcon from '@lucide/svelte/icons/folder-open';
   import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
   import { folderDisplayName } from '../lib/pathMatch';
+  import { t } from '$lib/i18n';
 
   const handleOpenFolder = () => {
     loadPhotos();
@@ -23,7 +24,7 @@
 <div class="flex h-full items-center justify-center overflow-y-auto p-4">
   <div class="w-full max-w-lg px-6">
     <p class="text-xl font-semibold tracking-tight text-foreground">
-      Circle the keepers.
+      {t('home.tagline')}
     </p>
 
     <div class="mt-5 flex flex-wrap items-center gap-3">
@@ -33,11 +34,11 @@
         disabled={$isLoading}
       >
         <FolderOpenIcon size={16} />
-        Open Folder
+        {t('common.openFolder')}
       </Button>
       {#if $recentFolders.length === 0}
         <p class="text-sm text-muted-foreground">
-          Open a shoot folder to start culling (O).
+          {t('home.openFolderHint')}
         </p>
       {/if}
     </div>
@@ -45,9 +46,9 @@
     {#if $recentFolders.length > 0}
       <div class="mt-8 w-full">
         <div
-          class="mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/70"
+          class="mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground"
         >
-          Recent Sessions
+          {t('home.recentSessions')}
         </div>
 
         <div class="divide-y divide-border border-y">
@@ -71,7 +72,7 @@
               <span class="flex shrink-0 items-center gap-2">
                 {#if progress}
                   <span class="text-[11px] tabular-nums text-muted-foreground">
-                    {progress} · Resume
+                    {t('home.resumeProgress', { progress })}
                   </span>
                 {/if}
                 <ChevronRightIcon
