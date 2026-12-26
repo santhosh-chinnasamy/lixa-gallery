@@ -1,0 +1,10 @@
+{
+  "note": "Budgets target the 4-core Linux WebKitGTK reference VM on Set A (2,000 large JPEGs), release binary, cold cache.",
+  "coldVisibleAMsMax": 4000,
+  "decodeSwitchBackVisibleMsMax": 500,
+  "scrollFlickFrameMaxMs": 50,
+  "viewerArrowMsMax": 16000,
+  "cullFastPickedMin": 200,
+  "maxFailedJpegCells": 0,
+  "maxDecodeSwitchSweptFailed": 0
+}
