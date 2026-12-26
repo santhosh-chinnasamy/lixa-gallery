@@ -65,4 +65,15 @@ export async function getLogDirectory(): Promise<string> {
   return await invoke<string>('get_log_dir');
 }
 
+/**
+ * Builds a plain-text diagnostic report (version, OS/arch, recent log tail).
+ * File paths are scrubbed by default; pass `includePaths` only when the
+ * user has explicitly asked to include them.
+ */
+export async function getDiagnosticReport(
+  includePaths = false,
+): Promise<string> {
+  return await invoke<string>('build_diagnostic_report', { includePaths });
+}
+
 export { logError as error, logWarn as warn, logInfo as info, debug };
