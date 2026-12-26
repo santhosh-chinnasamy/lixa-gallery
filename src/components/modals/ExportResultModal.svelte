@@ -35,6 +35,12 @@
   const hasFailures = $derived((report?.failed ?? 0) > 0);
   const cancelled = $derived(report?.cancelled ?? false);
 
+  const summaryStrip = $derived.by(() => {
+    if (!report) return '';
+    const base = `${transferLabel} ${report.copied} · Skipped ${report.skipped} · Failed ${report.failed}`;
+    return report.renamed > 0 ? `${base} · Renamed ${report.renamed}` : base;
+  });
+
   const title = $derived.by(() => {
     if (!report) return 'Export complete';
     if (cancelled) return 'Export cancelled';
@@ -83,7 +89,7 @@
 </script>
 
 <Dialog bind:open onOpenChange={(next) => !next && onClose()}>
-  <DialogContent class="sm:max-w-lg">
+  <DialogContent class="bg-background sm:max-w-lg">
     <DialogHeader>
       <DialogTitle class="flex items-center gap-2">
         {#if hasFailures || cancelled}
@@ -98,6 +104,12 @@
 
     {#if report}
       <div class="space-y-3">
+        <div
+          class="flex items-center gap-2 rounded-md border bg-background px-3 py-1.5 text-[11px] tabular-nums text-muted-foreground"
+          role="status"
+        >
+          {summaryStrip}
+        </div>
         <dl class="divide-y divide-border rounded-lg border bg-muted/30">
           <div class="flex items-baseline justify-between gap-3 px-3 py-2">
             <dt class="text-xs text-muted-foreground">{transferLabel}</dt>

@@ -3,7 +3,6 @@
   import {
     Dialog,
     DialogContent,
-    DialogDescription,
     DialogFooter,
     DialogHeader,
     DialogTitle,
@@ -110,15 +109,12 @@
     onCancel();
   }}
 >
-  <DialogContent class="sm:max-w-[500px]">
+  <DialogContent class="bg-background sm:max-w-[500px]">
     <DialogHeader>
       <DialogTitle class="flex items-center gap-2">
         <Download class="h-5 w-5 text-primary" />
-        Export Picks
+        Export picks
       </DialogTitle>
-      <DialogDescription>
-        Choose which folder(s) to export and configure your output options.
-      </DialogDescription>
     </DialogHeader>
 
     {#if isExporting}
