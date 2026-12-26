@@ -59,7 +59,10 @@
   let widthProbe = $state<HTMLElement | null>(null);
 
   const pickedCount = $derived(
-    photoList.filter((photo) => $cullFlags.get(photo.path) === 'picked').length,
+    embedded
+      ? 0
+      : photoList.filter((photo) => $cullFlags.get(photo.path) === 'picked')
+          .length,
   );
 
   // Bucket width so scrollbar / sub-pixel jitter cannot flip column count.
@@ -301,7 +304,7 @@
     const size = $gridSize;
     const lanes = columns;
     const hasEl = !!el;
-    const overscan = embedded ? 5 : 12;
+    const overscan = embedded ? 2 : 4;
 
     untrack(() => {
       const prev = lastVirtualOpts;
@@ -371,17 +374,20 @@
         count,
         Math.max(lanes + 1, viewportRows * lanes),
       );
-      if (visible === 0 || visible < expectedMin) {
-        // Remeasure + resync scroll offset (stale offset → blank grid).
+      if (visible === 0) {
+        // Fully blank grid: remeasure + resync scroll offset (stale offset → blank grid).
         const top = el.scrollTop;
         api.measure();
         api.scrollToOffset(top);
+      } else if (visible < expectedMin) {
+        // Short row only: remeasure without forcing a scroll offset resync.
+        api.measure();
       }
     };
 
     const onScroll = () => {
       if (settleTimer) clearTimeout(settleTimer);
-      settleTimer = window.setTimeout(recover, 80);
+      settleTimer = window.setTimeout(recover, 200);
     };
     const onScrollEnd = () => recover();
 
@@ -550,7 +556,7 @@
             {@const columnWidth = columns > 0 ? containerWidth / columns : 0}
             <div
               style="position: absolute; top: 0; left: 0; transform: translateY({virtualItem.start}px) translateX({virtualItem.lane *
-                columnWidth}px); width: {columnWidth}px; height: {virtualItem.size}px; padding: 8px; display: flex; justify-content: center;"
+                columnWidth}px); width: {columnWidth}px; height: {virtualItem.size}px; padding: 8px; display: flex; justify-content: center; contain: layout style paint;"
             >
               <div
                 style="width: 100%; max-width: calc(var(--grid-item-size) * 1.5);"
