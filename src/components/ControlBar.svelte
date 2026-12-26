@@ -8,6 +8,7 @@
   import ArrowUp from '@lucide/svelte/icons/arrow-up';
   import ArrowDown from '@lucide/svelte/icons/arrow-down';
   import FolderOpen from '@lucide/svelte/icons/folder-open';
+  import MoreHorizontal from '@lucide/svelte/icons/more-horizontal';
   import { Button } from '$lib/components/ui/button';
   import Breadcrumbs from './Breadcrumbs.svelte';
   import {
@@ -49,10 +50,12 @@
     { value: 'size', label: 'File Size' },
   ];
 
-  // Derive simple properties for select components
   let selectedSortOption = $derived(
     sortOptions.find((opt) => opt.value === $sortBy) || sortOptions[0],
   );
+
+  let showViewOptions = $state(false);
+  let viewOptionsRef = $state<HTMLElement | null>(null);
 
   function handleSearchInput(e: Event) {
     searchQuery.set((e.target as HTMLInputElement).value);
@@ -61,202 +64,250 @@
   function toggleSortOrder() {
     sortOrder.update((current) => (current === 'asc' ? 'desc' : 'asc'));
   }
+
+  function handleViewOptionsKeydown(event: KeyboardEvent) {
+    if (event.key === 'Escape' && showViewOptions) {
+      showViewOptions = false;
+    }
+  }
+
+  // Close on click (not pointerdown) so the portalled Sort menu can
+  // register its selection click before this panel unmounts.
+  function handleViewOptionsOutsideClick(event: MouseEvent) {
+    if (!showViewOptions) return;
+    const target = event.target;
+    if (target instanceof Node && viewOptionsRef?.contains(target)) return;
+    if (
+      target instanceof Element &&
+      target.closest('[data-bits-floating-content-wrapper]')
+    )
+      return;
+    showViewOptions = false;
+  }
 </script>
 
+<svelte:window
+  onkeydown={handleViewOptionsKeydown}
+  onclick={handleViewOptionsOutsideClick}
+/>
+
 <div
-  class="sticky top-0 z-10 flex flex-col gap-3 border-b bg-background/80 px-4 py-3 backdrop-blur-md lg:px-6"
+  class="sticky top-0 z-20 flex h-9 flex-nowrap items-center justify-between gap-2 border-b bg-background px-2.5 lg:px-3"
 >
-  <!-- Top Row: Navigation and Primary Actions -->
-  <div class="flex items-center justify-between gap-3">
-    <div class="flex items-center gap-2 overflow-hidden">
-      <Sidebar.Trigger class="-ml-2" />
+  <!-- Left: sidebar toggle + breadcrumbs -->
+  <div class="flex min-w-0 flex-1 items-center gap-1.5">
+    <Sidebar.Trigger class="shrink-0" />
+    <div class="min-w-0 flex-1 overflow-hidden [&>nav]:px-0 [&>nav]:py-0">
       <Breadcrumbs />
-      {#if photoCount > 0}
-        <span
-          class="shrink-0 text-xs tabular-nums text-muted-foreground"
-          title="Picked in this folder"
-        >
-          {pickedCount} picked / {photoCount}
-        </span>
-      {/if}
     </div>
-    <div class="flex items-center gap-2">
-      {#if canStartSlideshow}
-        <Button
-          onclick={onStartSlideshow}
-          variant="outline"
-          size="sm"
-          class="h-8 shrink-0 gap-1.5 bg-background text-xs font-medium transition-colors hover:border-primary/50 hover:text-primary"
-          title="Start slideshow (S)"
-        >
-          <Play size={13} class="fill-current" />
-          <span class="hidden sm:inline">Slideshow</span>
-        </Button>
-      {/if}
-      <Button
-        onclick={() => loadPhotos()}
-        variant="outline"
-        size="sm"
-        class="h-8 shrink-0 gap-2 bg-background text-xs font-medium"
+    {#if photoCount > 0}
+      <span
+        class="hidden shrink-0 text-[11px] tabular-nums text-muted-foreground lg:inline"
+        title="Picked in this folder"
       >
-        <FolderOpen size={14} />
-        <span class="hidden sm:inline">Open Folder</span>
-      </Button>
-    </div>
+        {pickedCount} picked / {photoCount}
+      </span>
+    {/if}
   </div>
 
-  <!-- Bottom Row: Search, Filters, and Sorting -->
-  <div class="flex flex-wrap items-center justify-between gap-4">
-    <div class="flex min-w-[120px] flex-1 flex-wrap items-center gap-3">
-      <div
-        class="flex items-center rounded-md border bg-background/50 p-0.5"
-        role="group"
-        aria-label="Cull filter"
-      >
-        {#each filterOptions as option (option.value)}
-          <button
-            type="button"
-            class={`rounded px-2 py-1 text-xs font-medium transition-colors ${
-              $cullFilter === option.value
-                ? 'bg-primary/10 text-primary'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-            aria-pressed={$cullFilter === option.value}
-            onclick={() => cullFilter.set(option.value)}
-          >
-            {option.label}
-          </button>
-        {/each}
-      </div>
-
-      <button
-        type="button"
-        class={`h-9 shrink-0 rounded-md border px-2.5 text-xs font-medium transition-colors ${
-          $autoAdvance
-            ? 'border-primary/30 bg-primary/10 text-primary'
-            : 'bg-background/50 text-muted-foreground hover:text-foreground'
-        }`}
-        aria-pressed={$autoAdvance}
-        title="After P, X, or U, move to the next photo"
-        onclick={() => autoAdvance.set(!$autoAdvance)}
-      >
-        Advance
-      </button>
-
-      <div class="relative w-full max-w-md">
-        <Search
-          class="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground transition-colors focus-within:text-primary"
-        />
-        <Input
-          type="search"
-          placeholder="Search files..."
-          class="h-9 w-full bg-background/50 pl-9 transition-colors focus-visible:bg-background"
-          value={$searchQuery}
-          oninput={handleSearchInput}
-        />
-      </div>
+  <!-- Center/left: cull filter + Advance -->
+  <div class="flex shrink-0 items-center gap-1.5">
+    <div
+      class="flex h-7 items-center rounded-md border bg-background p-0.5"
+      role="group"
+      aria-label="Cull filter"
+    >
+      {#each filterOptions as option (option.value)}
+        <button
+          type="button"
+          class={`h-full whitespace-nowrap rounded px-2 text-[11px] font-medium transition-colors ${
+            $cullFilter === option.value
+              ? 'bg-primary/10 text-primary'
+              : 'text-muted-foreground hover:text-foreground'
+          }`}
+          aria-pressed={$cullFilter === option.value}
+          onclick={() => cullFilter.set(option.value)}
+        >
+          {option.label}
+        </button>
+      {/each}
     </div>
 
-    <!-- Sorting & Sizing Controls -->
-    <div class="flex flex-wrap items-center gap-4">
-      <!-- Sorting Group -->
-      <div class="flex shrink-0 items-center gap-2">
-        <Label
-          class="hidden whitespace-nowrap text-xs font-medium text-muted-foreground sm:block"
-          >Sort</Label
-        >
-        <Select.Root
-          type="single"
-          value={$sortBy}
-          onValueChange={(v) => {
-            if (v) sortBy.set(v as SortOption);
-          }}
-        >
-          <Select.Trigger
-            class="h-9 w-[110px] bg-background/50 focus:bg-background"
-            aria-label="Sort by"
-          >
-            {selectedSortOption.label}
-          </Select.Trigger>
-          <Select.Content>
-            {#each sortOptions as option}
-              <Select.Item value={option.value}>{option.label}</Select.Item>
-            {/each}
-          </Select.Content>
-        </Select.Root>
+    <button
+      type="button"
+      class={`h-7 shrink-0 whitespace-nowrap rounded-md border px-2 text-[11px] font-medium transition-colors ${
+        $autoAdvance
+          ? 'border-primary/30 bg-primary/10 text-primary'
+          : 'bg-background text-muted-foreground hover:text-foreground'
+      }`}
+      aria-pressed={$autoAdvance}
+      title="After P, X, or U, move to the next photo"
+      onclick={() => autoAdvance.set(!$autoAdvance)}
+    >
+      Advance
+    </button>
+  </div>
 
-        <Button
-          variant="outline"
-          size="icon"
-          class="h-9 w-9 shrink-0 bg-background/50 focus-visible:bg-background"
-          onclick={toggleSortOrder}
-          aria-label={`Sort ${$sortOrder === 'asc' ? 'Ascending' : 'Descending'}`}
-        >
-          {#if $sortOrder === 'asc'}
-            <ArrowUp class="h-4 w-4 text-muted-foreground" />
-          {:else}
-            <ArrowDown class="h-4 w-4 text-muted-foreground" />
-          {/if}
-        </Button>
-      </div>
+  <!-- Right: slideshow, Open Folder, View options -->
+  <div class="flex shrink-0 items-center gap-1.5">
+    {#if canStartSlideshow}
+      <Button
+        onclick={onStartSlideshow}
+        variant="outline"
+        size="icon"
+        class="h-7 w-7 shrink-0 bg-background px-0 text-xs font-medium transition-colors hover:border-primary/50 hover:text-primary"
+        title="Start slideshow (S)"
+        aria-label="Start slideshow"
+      >
+        <Play size={13} class="fill-current" />
+      </Button>
+    {/if}
+    <Button
+      onclick={() => loadPhotos()}
+      variant="outline"
+      size="sm"
+      class="h-7 shrink-0 gap-1.5 bg-background px-2 text-[11px] font-medium"
+      title="Open Folder (O)"
+    >
+      <FolderOpen size={14} />
+      <span class="whitespace-nowrap">Open Folder</span>
+    </Button>
 
-      <div class="hidden h-6 w-px shrink-0 bg-border md:block"></div>
+    <div class="relative shrink-0" bind:this={viewOptionsRef}>
+      <Button
+        variant={showViewOptions ? 'secondary' : 'outline'}
+        size="icon"
+        class="h-7 w-7 shrink-0 bg-background px-0"
+        aria-label="View options"
+        aria-expanded={showViewOptions}
+        aria-haspopup="true"
+        title="View options"
+        onclick={() => (showViewOptions = !showViewOptions)}
+      >
+        <MoreHorizontal size={16} />
+      </Button>
 
-      <!-- Framing + sizing. Fill crops to the square; Fit shows the whole frame. -->
-      <div class="flex shrink-0 items-center gap-2">
-        <Label
-          class="hidden shrink-0 text-xs font-medium text-muted-foreground sm:block"
-          >Frame</Label
-        >
+      {#if showViewOptions}
         <div
-          class="flex h-9 items-center rounded-md border bg-muted/40 p-0.5"
-          role="group"
-          aria-label="Thumbnail framing"
+          class="absolute right-0 top-full z-30 mt-1.5 w-[280px] space-y-3 rounded-md border bg-background p-3 shadow-md"
+          role="region"
+          aria-label="View options"
         >
-          <button
-            type="button"
-            class={`h-full rounded px-2.5 text-xs font-medium transition-colors ${
-              $gridFit === 'fill'
-                ? 'shadow-xs bg-background text-foreground'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-            aria-pressed={$gridFit === 'fill'}
-            onclick={() => gridFit.set('fill')}
-            title="Crop thumbnails to fill the square"
-          >
-            Fill
-          </button>
-          <button
-            type="button"
-            class={`h-full rounded px-2.5 text-xs font-medium transition-colors ${
-              $gridFit === 'fit'
-                ? 'shadow-xs bg-background text-foreground'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-            aria-pressed={$gridFit === 'fit'}
-            onclick={() => gridFit.set('fit')}
-            title="Show the whole photo"
-          >
-            Fit
-          </button>
-        </div>
-      </div>
+          <div class="space-y-1.5">
+            <Label for="view-options-search" class="text-xs font-medium"
+              >Search</Label
+            >
+            <div class="relative">
+              <Search
+                class="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground"
+              />
+              <Input
+                id="view-options-search"
+                type="search"
+                placeholder="Search files..."
+                class="h-8 w-full bg-background pl-9"
+                value={$searchQuery}
+                oninput={handleSearchInput}
+              />
+            </div>
+          </div>
 
-      <div class="flex min-w-[80px] max-w-[150px] flex-1 items-center gap-3">
-        <Label
-          class="hidden shrink-0 text-xs font-medium text-muted-foreground sm:block"
-          >Size</Label
-        >
-        <Slider
-          type="single"
-          value={$gridSize}
-          max={400}
-          min={100}
-          step={10}
-          class="w-full cursor-ew-resize"
-          onValueChange={(v) => gridSize.set(v)}
-        />
-      </div>
+          <div class="space-y-1.5">
+            <Label class="text-xs font-medium">Sort</Label>
+            <div class="flex items-center gap-2">
+              <Select.Root
+                type="single"
+                value={$sortBy}
+                onValueChange={(v) => {
+                  if (v) sortBy.set(v as SortOption);
+                }}
+              >
+                <Select.Trigger
+                  class="h-8 flex-1 bg-background"
+                  aria-label="Sort by"
+                >
+                  {selectedSortOption.label}
+                </Select.Trigger>
+                <Select.Content>
+                  {#each sortOptions as option (option.value)}
+                    <Select.Item value={option.value}
+                      >{option.label}</Select.Item
+                    >
+                  {/each}
+                </Select.Content>
+              </Select.Root>
+              <Button
+                variant="outline"
+                size="icon"
+                class="h-8 w-8 shrink-0 bg-background"
+                onclick={toggleSortOrder}
+                aria-label={`Sort ${$sortOrder === 'asc' ? 'Ascending' : 'Descending'}`}
+                title={$sortOrder === 'asc' ? 'Ascending' : 'Descending'}
+              >
+                {#if $sortOrder === 'asc'}
+                  <ArrowUp class="h-4 w-4 text-muted-foreground" />
+                {:else}
+                  <ArrowDown class="h-4 w-4 text-muted-foreground" />
+                {/if}
+              </Button>
+            </div>
+          </div>
+
+          <div class="space-y-1.5">
+            <Label class="text-xs font-medium">Frame</Label>
+            <div
+              class="flex h-8 items-center rounded-md border bg-muted/40 p-0.5"
+              role="group"
+              aria-label="Thumbnail framing"
+            >
+              <button
+                type="button"
+                class={`h-full flex-1 rounded px-2.5 text-xs font-medium transition-colors ${
+                  $gridFit === 'fill'
+                    ? 'shadow-xs bg-background text-foreground'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+                aria-pressed={$gridFit === 'fill'}
+                onclick={() => gridFit.set('fill')}
+                title="Crop thumbnails to fill the square"
+              >
+                Fill
+              </button>
+              <button
+                type="button"
+                class={`h-full flex-1 rounded px-2.5 text-xs font-medium transition-colors ${
+                  $gridFit === 'fit'
+                    ? 'shadow-xs bg-background text-foreground'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+                aria-pressed={$gridFit === 'fit'}
+                onclick={() => gridFit.set('fit')}
+                title="Show the whole photo"
+              >
+                Fit
+              </button>
+            </div>
+          </div>
+
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between">
+              <Label class="text-xs font-medium">Thumbnail Size</Label>
+              <span class="text-[11px] tabular-nums text-muted-foreground">
+                {$gridSize}px
+              </span>
+            </div>
+            <Slider
+              type="single"
+              value={$gridSize}
+              max={400}
+              min={100}
+              step={10}
+              class="w-full cursor-ew-resize"
+              onValueChange={(v) => gridSize.set(v)}
+            />
+          </div>
+        </div>
+      {/if}
     </div>
   </div>
 </div>

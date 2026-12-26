@@ -3,9 +3,8 @@
   import { recentFolders, isLoading } from '../stores/galleryStore';
   import { loadPhotos, loadPath } from './common/ImageOperations';
   import FolderOpenIcon from '@lucide/svelte/icons/folder-open';
-  import HistoryIcon from '@lucide/svelte/icons/history';
-  import PlusIcon from '@lucide/svelte/icons/plus';
   import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
+  import { folderDisplayName } from '../lib/pathMatch';
 
   const handleOpenFolder = () => {
     loadPhotos();
@@ -16,65 +15,55 @@
   };
 </script>
 
-<div class="flex h-full flex-col items-center justify-center p-4">
-  <div class="w-full max-w-md text-center">
-    <!-- Centerpiece -->
-    <div class="mb-8 flex flex-col items-center">
-      <div
-        class="mb-6 flex h-24 w-24 items-center justify-center rounded-3xl bg-primary/10 text-primary"
+<div class="flex h-full items-center justify-center overflow-y-auto p-4">
+  <div class="w-full max-w-lg px-6">
+    <p class="text-xl font-semibold tracking-tight text-foreground">
+      Circle the keepers.
+    </p>
+
+    <div class="mt-5 flex flex-wrap items-center gap-3">
+      <Button
+        onclick={handleOpenFolder}
+        class="h-9 gap-1.5 px-3 text-sm font-medium"
+        disabled={$isLoading}
       >
-        <FolderOpenIcon size={48} strokeWidth={1.5} />
-      </div>
-      <h1 class="text-3xl font-bold tracking-tight text-foreground">
-        Ready to Cull?
-      </h1>
-      <p class="mt-3 leading-relaxed text-muted-foreground">
-        Select a folder containing your latest photo shoot to start organizing
-        and selecting your best shots.
-      </p>
+        <FolderOpenIcon size={16} />
+        Open Folder
+      </Button>
+      {#if $recentFolders.length === 0}
+        <p class="text-sm text-muted-foreground">
+          Open a shoot folder to start culling (O).
+        </p>
+      {/if}
     </div>
 
-    <!-- Primary Action -->
-    <Button
-      onclick={handleOpenFolder}
-      size="lg"
-      class="h-12 px-8 text-base font-medium transition-all hover:scale-105 active:scale-95"
-      disabled={$isLoading}
-    >
-      <PlusIcon size={20} class="mr-2" />
-      Open Folder
-    </Button>
-
-    <!-- Recent History -->
     {#if $recentFolders.length > 0}
-      <div class="mt-16 w-full text-left">
+      <div class="mt-8 w-full">
         <div
-          class="mb-4 flex items-center gap-2 text-sm font-semibold uppercase tracking-wider text-muted-foreground/70"
+          class="mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/70"
         >
-          <HistoryIcon size={16} />
-          <span>Recent Sessions</span>
+          Recent Sessions
         </div>
 
-        <div class="space-y-2">
-          {#each $recentFolders as path}
+        <div class="divide-y divide-border border-y">
+          {#each $recentFolders as path (path)}
             <button
               onclick={() => handleRecentClick(path)}
-              class="group flex w-full items-center justify-between rounded-xl border border-transparent bg-secondary/50 p-4 transition-all hover:border-border hover:bg-secondary active:bg-secondary/80 disabled:opacity-50"
+              class="group flex w-full items-center justify-between gap-3 px-2 py-2 text-left transition-colors hover:bg-accent disabled:opacity-50"
               disabled={$isLoading}
+              title={path}
             >
-              <div class="flex flex-col items-start overflow-hidden pr-4">
-                <span
-                  class="max-w-full truncate text-sm font-medium text-foreground"
-                >
-                  {path.split('/').pop()}
+              <span class="flex min-w-0 flex-col">
+                <span class="truncate text-sm font-medium text-foreground">
+                  {folderDisplayName(path)}
                 </span>
-                <span class="max-w-full truncate text-xs text-muted-foreground">
+                <span class="truncate text-xs text-muted-foreground">
                   {path}
                 </span>
-              </div>
+              </span>
               <ChevronRightIcon
-                size={18}
-                class="text-muted-foreground transition-transform group-hover:translate-x-1"
+                size={16}
+                class="shrink-0 text-muted-foreground"
               />
             </button>
           {/each}

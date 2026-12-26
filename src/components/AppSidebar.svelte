@@ -1,7 +1,6 @@
 <script lang="ts">
   import { page } from '$app/state';
   import * as Sidebar from '$lib/components/ui/sidebar';
-  import GithubIcon from '@lucide/svelte/icons/github';
   import FlagIcon from '@lucide/svelte/icons/flag';
   import LayoutGridIcon from '@lucide/svelte/icons/layout-grid';
   import FolderIcon from '@lucide/svelte/icons/folder';
@@ -76,31 +75,38 @@
   }
 </script>
 
-<Sidebar.Root
-  variant="sidebar"
-  collapsible="offcanvas"
-  class="border-r bg-sidebar"
->
-  <Sidebar.Header class="flex h-16 items-center justify-between border-b px-6">
+<Sidebar.Root variant="sidebar" collapsible="icon" class="border-r bg-sidebar">
+  <Sidebar.Header
+    class="flex h-auto min-h-12 flex-row items-center justify-between gap-1 border-b px-2 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:gap-1 group-data-[collapsible=icon]:px-1 group-data-[collapsible=icon]:py-2"
+  >
     <button
       onclick={handleHomeClick}
-      class="flex items-center gap-2 transition-opacity hover:opacity-80"
+      class="flex min-w-0 items-center gap-2 rounded-md px-1 py-1 transition-opacity hover:opacity-80 group-data-[collapsible=icon]:hidden"
+      title="Go to Home"
     >
-      <span class="text-lg font-semibold tracking-tight">Lixa Gallery</span>
+      <span class="truncate text-base font-semibold tracking-tight"
+        >Lixa Gallery</span
+      >
     </button>
     <button
       onclick={handleHomeClick}
-      class="rounded-md p-2 text-muted-foreground transition-colors hover:bg-accent"
-      title="Go to Home/Landing"
+      class="hidden rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent group-data-[collapsible=icon]:block"
+      title="Home"
+      aria-label="Home"
     >
       <HouseIcon size={18} />
     </button>
+    <Sidebar.Trigger
+      title="Toggle sidebar"
+      aria-label="Toggle sidebar"
+      class="shrink-0"
+    />
   </Sidebar.Header>
 
   <Sidebar.Content>
     <Sidebar.Group>
       <Sidebar.GroupLabel
-        class="px-4 text-xs font-semibold uppercase tracking-wider text-muted-foreground/70"
+        class="px-4 text-xs font-semibold uppercase tracking-wider text-muted-foreground/70 group-data-[collapsible=icon]:hidden"
         >Library</Sidebar.GroupLabel
       >
       <Sidebar.GroupContent>
@@ -114,7 +120,8 @@
                   <a
                     href={item.url}
                     {...props}
-                    class="flex w-full items-center gap-3"
+                    class="flex w-full items-center gap-3 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:gap-0"
+                    title={item.title}
                     onclick={() => handleNavClick(item.url)}
                   >
                     <item.icon
@@ -123,7 +130,9 @@
                         ? 'text-primary'
                         : 'text-muted-foreground/70'}
                     />
-                    <span class="text-sm">{item.title}</span>
+                    <span class="text-sm group-data-[collapsible=icon]:hidden"
+                      >{item.title}</span
+                    >
                   </a>
                 {/snippet}
               </Sidebar.MenuButton>
@@ -131,7 +140,7 @@
           {/each}
 
           <!-- Dynamic Recent Folders -->
-          <Sidebar.MenuItem>
+          <Sidebar.MenuItem class="group-data-[collapsible=icon]:hidden">
             <Sidebar.MenuButton
               onclick={toggleRecent}
               class="w-full justify-between gap-3 px-4 py-2 text-muted-foreground hover:bg-accent hover:text-accent-foreground"
@@ -176,7 +185,7 @@
 
     <Sidebar.Group class="mt-4">
       <Sidebar.GroupLabel
-        class="px-4 text-xs font-semibold uppercase tracking-wider text-muted-foreground/70"
+        class="px-4 text-xs font-semibold uppercase tracking-wider text-muted-foreground/70 group-data-[collapsible=icon]:hidden"
         >Culling</Sidebar.GroupLabel
       >
       <Sidebar.GroupContent>
@@ -190,7 +199,8 @@
                   <a
                     href={item.url}
                     {...props}
-                    class="flex w-full items-center gap-3"
+                    class="flex w-full items-center gap-3 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:gap-0"
+                    title={item.title}
                     onclick={() => handleNavClick(item.url)}
                   >
                     <item.icon
@@ -199,7 +209,9 @@
                         ? 'text-primary'
                         : 'text-muted-foreground/70'}
                     />
-                    <span class="text-sm">{item.title}</span>
+                    <span class="text-sm group-data-[collapsible=icon]:hidden"
+                      >{item.title}</span
+                    >
                     {#if item.title === 'Picks'}
                       {@const onPicksPage = page.url.pathname === '/picks'}
                       {@const badgeCount = onPicksPage
@@ -216,6 +228,12 @@
                         >
                           {badgeCount}
                         </Sidebar.MenuBadge>
+                        <span
+                          class="absolute right-1 top-1 hidden h-1.5 w-1.5 rounded-full bg-primary group-data-[collapsible=icon]:block"
+                          title={onPicksPage
+                            ? `${badgeCount} picked`
+                            : `${badgeCount} picked in this folder`}
+                        ></span>
                       {/if}
                     {/if}
                   </a>
@@ -228,9 +246,11 @@
     </Sidebar.Group>
 
     {#if $currentFolder}
-      <Sidebar.Group class="mt-4 flex min-h-0 flex-1 flex-col overflow-hidden">
+      <Sidebar.Group
+        class="mt-4 flex min-h-0 flex-1 flex-col overflow-hidden group-data-[collapsible=icon]:hidden"
+      >
         <Sidebar.GroupLabel
-          class="px-4 text-xs font-semibold uppercase tracking-wider text-muted-foreground/70"
+          class="px-4 text-xs font-semibold uppercase tracking-wider text-muted-foreground/70 group-data-[collapsible=icon]:hidden"
           >Workspace</Sidebar.GroupLabel
         >
         <Sidebar.GroupContent class="flex-1 overflow-hidden">
@@ -240,7 +260,9 @@
     {/if}
   </Sidebar.Content>
 
-  <Sidebar.Footer class="border-t p-4">
+  <Sidebar.Footer
+    class="border-t p-2 group-data-[collapsible=icon]:flex group-data-[collapsible=icon]:justify-center"
+  >
     <Sidebar.Menu>
       <Sidebar.MenuItem>
         <Sidebar.MenuButton
@@ -250,7 +272,8 @@
             <a
               href="/settings"
               {...props}
-              class="flex w-full items-center gap-3"
+              class="flex w-full items-center gap-3 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:gap-0"
+              title="Settings"
               onclick={() => handleNavClick('/settings')}
             >
               <SettingsIcon
@@ -259,24 +282,9 @@
                   ? 'text-primary'
                   : 'text-muted-foreground/70'}
               />
-              <span class="text-sm">Settings</span>
-            </a>
-          {/snippet}
-        </Sidebar.MenuButton>
-      </Sidebar.MenuItem>
-      <Sidebar.MenuItem>
-        <Sidebar.MenuButton
-          class="w-full text-muted-foreground hover:text-foreground"
-        >
-          {#snippet child({ props })}
-            <a
-              href="https://github.com/santhosh-chinnasamy/lixa-gallery"
-              {...props}
-              target="_blank"
-              class="flex w-full items-center gap-3"
-            >
-              <GithubIcon size={20} />
-              <span class="text-sm">Github Repository</span>
+              <span class="text-sm group-data-[collapsible=icon]:hidden"
+                >Settings</span
+              >
             </a>
           {/snippet}
         </Sidebar.MenuButton>
