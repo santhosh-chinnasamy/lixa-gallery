@@ -457,76 +457,71 @@
       <Button href="/" variant="outline" class="mt-8">Back to Library</Button>
     </div>
   {:else}
-    <!-- Top Action & Scope Control Bar -->
+    <!-- Slim outcome toolbar -->
     <div
-      class="z-10 flex shrink-0 flex-wrap items-center justify-between gap-4 border-b bg-background/80 p-4 backdrop-blur-md lg:px-6"
+      class="flex shrink-0 flex-nowrap items-center justify-between gap-2 border-b bg-background px-3 py-1.5"
     >
-      <!-- Scope Switcher Pill -->
-      <div class="flex items-center gap-3">
+      <div class="flex min-w-0 items-center gap-2">
         {#if $currentFolder}
-          <div class="flex items-center rounded-lg border bg-muted/40 p-1">
+          <div
+            class="flex items-center rounded-md border bg-muted/40 p-0.5"
+            role="group"
+            aria-label="Picks scope"
+          >
             <button
-              class={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-all ${
+              type="button"
+              class={`flex items-center gap-1.5 whitespace-nowrap rounded px-2 py-1 text-xs font-medium transition-colors ${
                 $favouriteScope === 'current'
                   ? 'shadow-xs bg-background text-foreground'
                   : 'text-muted-foreground hover:text-foreground'
               }`}
+              aria-pressed={$favouriteScope === 'current'}
               onclick={() => {
                 favouriteScope.set('current');
                 refreshFavourites();
               }}
             >
               <FolderIcon size={14} />
-              <span>Current Folder</span>
-              <span
-                class="rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] font-bold text-primary"
-              >
+              <span>Current folder</span>
+              <span class="tabular-nums text-muted-foreground">
                 {$currentFolderFavoritesCount}
               </span>
             </button>
 
             <button
-              class={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-all ${
+              type="button"
+              class={`flex items-center gap-1.5 whitespace-nowrap rounded px-2 py-1 text-xs font-medium transition-colors ${
                 $favouriteScope === 'all'
                   ? 'shadow-xs bg-background text-foreground'
                   : 'text-muted-foreground hover:text-foreground'
               }`}
+              aria-pressed={$favouriteScope === 'all'}
               onclick={() => {
                 favouriteScope.set('all');
                 refreshFavourites();
               }}
             >
               <LayersIcon size={14} />
-              <span>All Folders</span>
-              <span
-                class="rounded-full bg-muted-foreground/15 px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground"
-              >
+              <span>All folders</span>
+              <span class="tabular-nums text-muted-foreground">
                 {$favorites.size}
               </span>
             </button>
           </div>
         {:else}
-          <div class="flex items-center gap-2">
-            <span class="text-sm font-semibold tracking-tight text-foreground">
-              <span
-                class="mr-1 rounded-md bg-primary/10 px-2 py-1 text-primary"
-              >
-                {$favorites.size}
-              </span>
-              Photos Selected Across All Folders
-            </span>
-          </div>
+          <span class="truncate text-sm tabular-nums text-foreground">
+            {$favorites.size} picked across all folders
+          </span>
         {/if}
       </div>
 
-      <!-- Action Buttons -->
-      <div class="flex items-center gap-2.5">
+      <div class="flex shrink-0 items-center gap-1.5">
         {#if $favouriteScope === 'current' && $currentFolder && $currentFolderFavoritesCount > 0}
           <Button
             variant="outline"
             size="sm"
             onclick={() => (showClearFolderConfirmation = true)}
-            class="text-xs"
+            class="h-7 text-xs"
           >
             Clear Current Selection
           </Button>
@@ -535,7 +530,7 @@
             variant="outline"
             size="sm"
             onclick={() => (showClearAllConfirmation = true)}
-            class="text-xs"
+            class="h-7 text-xs"
           >
             Clear All
           </Button>
@@ -546,7 +541,7 @@
             variant="outline"
             size="sm"
             onclick={() => (isSlideshowOpen = true)}
-            class="gap-1.5 text-xs font-medium transition-colors hover:border-primary/50 hover:text-primary"
+            class="h-7 gap-1.5 text-xs font-medium transition-colors hover:border-primary/50 hover:text-primary"
             title="Start Slideshow of Picks"
           >
             <Play size={13} class="fill-current text-primary" />
@@ -561,10 +556,10 @@
             exportTargetFolder = null;
             showExportModal = true;
           }}
-          class="gap-1.5 text-xs font-medium"
+          class="h-7 gap-1.5 text-xs font-medium"
         >
           <DownloadIcon size={14} />
-          <span>Export</span>
+          <span>Export picks</span>
         </Button>
       </div>
     </div>
@@ -627,9 +622,7 @@
           <div class="space-y-6">
             {#each visibleFolderGroups as group (group.folder_path)}
               {@const isCollapsed = collapsedFolders.has(group.folder_path)}
-              <div
-                class="shadow-xs backdrop-blur-xs rounded-xl border bg-card/60 transition-all"
-              >
+              <div class="rounded-lg border bg-card">
                 <div
                   class="flex items-center justify-between border-b bg-muted/30 px-4 py-3"
                 >
