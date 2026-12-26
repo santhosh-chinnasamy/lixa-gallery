@@ -130,7 +130,7 @@ export async function exportFavorites(
 
     return { destination, report };
   } catch (error) {
-    reportError(`Couldn't export favourites. ${errorText(error)}`);
+    reportError(`Couldn't export picks. ${errorText(error)}`);
     throw error;
   }
 }
@@ -160,7 +160,7 @@ export function formatExportSuccess(
   } else if (report.failed > 0) {
     message = `Exported ${transferred} of ${report.total} to ${destination}`;
   } else {
-    message = `Favourites successfully ${verbPast} to ${destination}`;
+    message = `Picks successfully ${verbPast} to ${destination}`;
   }
 
   const notes: string[] = [];
@@ -200,7 +200,7 @@ function formatFailureNote(failures: ExportFailure[]): string {
 
 export async function clearFavorites() {
   const confirmed = await confirm(
-    'Are you sure you want to clear all favourites? This action cannot be undone.',
+    'Are you sure you want to clear all picks? This action cannot be undone.',
   );
 
   if (confirmed) {

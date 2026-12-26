@@ -4,7 +4,7 @@
   import { fade } from 'svelte/transition';
   import ArrowLeft from '@lucide/svelte/icons/arrow-left';
   import ArrowRight from '@lucide/svelte/icons/arrow-right';
-  import Heart from '@lucide/svelte/icons/heart';
+  import Flag from '@lucide/svelte/icons/flag';
   import ZoomIn from '@lucide/svelte/icons/zoom-in';
   import ZoomOut from '@lucide/svelte/icons/zoom-out';
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
@@ -241,7 +241,7 @@
 
     <div class="h-5 w-px bg-white/20"></div>
 
-    <!-- Favorite toggle button -->
+    <!-- Pick toggle button -->
     <Button
       variant="ghost"
       size="icon"
@@ -255,7 +255,7 @@
       aria-label={isFavourite ? 'Unflag pick (P)' : 'Pick (P)'}
       aria-pressed={isFavourite}
     >
-      <Heart size={18} class={isFavourite ? 'fill-current' : ''} />
+      <Flag size={18} class={isFavourite ? 'fill-current' : ''} />
     </Button>
 
     <Button

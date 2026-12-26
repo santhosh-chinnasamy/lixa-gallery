@@ -1,0 +1,795 @@
+<script lang="ts">
+  import { Button } from '$lib/components/ui/button';
+  import TrashIcon from '@lucide/svelte/icons/trash-2';
+  import FlagIcon from '@lucide/svelte/icons/flag';
+  import FolderIcon from '@lucide/svelte/icons/folder';
+  import LayersIcon from '@lucide/svelte/icons/layers';
+  import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
+  import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
+  import DownloadIcon from '@lucide/svelte/icons/download';
+  import Play from '@lucide/svelte/icons/play';
+  import { invoke } from '@tauri-apps/api/core';
+  import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+  import { onDestroy, onMount, tick } from 'svelte';
+  import Gallery from '../../components/Gallery.svelte';
+  import ImageCard from '../../components/ImageCard.svelte';
+  import ImageModal from '../../components/ImageModal.svelte';
+  import SlideshowModal from '../../components/SlideshowModal.svelte';
+  import { error as logError } from '$lib/logger';
+  import {
+    describeExportError,
+    exportFavorites,
+  } from '../../components/common/ImageOperations';
+  import KeyboardShortcuts from '../../components/common/KeyboardShortcuts.svelte';
+  import ConfirmationModal from '../../components/modals/ConfirmationModal.svelte';
+  import ExportModal from '../../components/modals/ExportModal.svelte';
+  import ExportResultModal from '../../components/modals/ExportResultModal.svelte';
+  import {
+    favorites,
+    currentFolder,
+    cullFlags,
+    favouriteScope,
+    favouritePhotos,
+    favouriteFolderGroups,
+    isLoadingFavourites,
+    currentFolderFavoritesCount,
+    refreshFavourites,
+  } from '../../stores/galleryStore';
+  import type { ExportReport, PhotoMetadata } from '../../types/photo';
+  import {
+    isTextEntry,
+    setShortcutLayer,
+    shortcutHelpOpen,
+    shortcutMatches,
+  } from '$lib/shortcuts';
+  import { probe, startProbeSession } from '$lib/debugProbe';
+  import { folderDisplayName, isPathInsideFolder } from '../../lib/pathMatch';
+  import { get } from 'svelte/store';
+
+  let exportStatus = $state('');
+  let isExporting = $state(false);
+  let unlistenExport: UnlistenFn | null = null;
+  let stopRequested = false;
+  let showExportResult = $state(false);
+  let exportResultReport = $state<ExportReport | null>(null);
+  let exportResultDestination = $state('');
+  let exportResultMode = $state<'copy' | 'move'>('copy');
+
+  function stopExportListener() {
+    const stop = unlistenExport;
+    unlistenExport = null;
+    stop?.();
+  }
+
+  onDestroy(() => {
+    const exporting = isExporting;
+    stopRequested = true;
+    stopExportListener();
+    if (exporting) {
+      invoke('cancel_export').catch((error) => {
+        console.error('Failed to cancel export:', error);
+      });
+    }
+  });
+
+  async function requestStopExport() {
+    stopRequested = true;
+    exportStatus = 'Stopping after the current file...';
+    try {
+      await invoke('cancel_export');
+    } catch (error) {
+      console.error('Failed to cancel export:', error);
+    }
+  }
+  let showClearAllConfirmation = $state(false);
+  let showClearFolderConfirmation = $state(false);
+  let showExportModal = $state(false);
+  let isSlideshowOpen = $state(false);
+
+  // Specific folder targeted for quick export (null = use modal's general scope)
+  let exportTargetFolder = $state<string | null>(null);
+  let collapsedFolders = $state<Set<string>>(new Set());
+  let selectedModalImage = $state<PhotoMetadata | null>(null);
+  let modalGroupPath = $state<string | null>(null);
+  let activeGroupPhotoPath = $state<string | null>(null);
+  let lastModalIndex = 0;
+
+  // All Folders groups filtered against the picked set so unflagging (or
+  // rejecting) a photo removes it from the page immediately, without a
+  // refreshFavourites() reload.
+  const visibleFolderGroups = $derived.by(() =>
+    $favouriteFolderGroups
+      .map((group) => {
+        const photos = group.photos.filter((p) => $favorites.has(p.path));
+        return { ...group, photos, count: photos.length };
+      })
+      .filter((group) => group.photos.length > 0),
+  );
+
+  // Flattened photos of expanded groups, in display order: the list the
+  // All Folders keyboard navigation walks.
+  const visibleGroupPhotos = $derived.by(() => {
+    const entries: { photo: PhotoMetadata; folderPath: string }[] = [];
+    for (const group of visibleFolderGroups) {
+      if (collapsedFolders.has(group.folder_path)) continue;
+      for (const photo of group.photos) {
+        entries.push({ photo, folderPath: group.folder_path });
+      }
+    }
+    return entries;
+  });
+
+  const visibleGroupIndexByPath = $derived(
+    new Map(
+      visibleGroupPhotos.map((entry, index) => [entry.photo.path, index]),
+    ),
+  );
+
+  const effectiveActiveGroupPhotoPath = $derived.by(() => {
+    if (visibleGroupPhotos.length === 0) return null;
+    if (
+      activeGroupPhotoPath &&
+      visibleGroupPhotos.some(
+        (entry) => entry.photo.path === activeGroupPhotoPath,
+      )
+    ) {
+      return activeGroupPhotoPath;
+    }
+    return visibleGroupPhotos[0].photo.path;
+  });
+
+  // Reactive on purpose: unflagging inside the viewer must drop the photo
+  // from the modal list instead of leaving a stale snapshot behind.
+  const modalPhotos = $derived.by(() => {
+    if (!modalGroupPath) return [];
+    return (
+      visibleFolderGroups.find((group) => group.folder_path === modalGroupPath)
+        ?.photos ?? []
+    );
+  });
+
+  $effect(() => {
+    if (!selectedModalImage || !modalGroupPath) return;
+    const selectedPath = selectedModalImage.path;
+    const index = modalPhotos.findIndex((photo) => photo.path === selectedPath);
+    if (index >= 0) {
+      lastModalIndex = index;
+      return;
+    }
+    // The open photo left the favourites (unflagged/rejected in the viewer).
+    if (modalPhotos.length === 0) {
+      selectedModalImage = null;
+      modalGroupPath = null;
+      lastModalIndex = 0;
+      return;
+    }
+    selectedModalImage =
+      modalPhotos[
+        Math.min(Math.max(lastModalIndex, 0), modalPhotos.length - 1)
+      ] ?? null;
+  });
+
+  function toggleFolderCollapse(folderPath: string) {
+    const next = new Set(collapsedFolders);
+    if (next.has(folderPath)) next.delete(folderPath);
+    else next.add(folderPath);
+    collapsedFolders = next;
+  }
+
+  function handleImageClickInGroup(photo: PhotoMetadata, folderPath: string) {
+    modalGroupPath = folderPath;
+    selectedModalImage = photo;
+    activeGroupPhotoPath = photo.path;
+  }
+
+  async function focusActiveGroupPhoto(path: string) {
+    await tick();
+    const index = visibleGroupPhotos.findIndex(
+      (entry) => entry.photo.path === path,
+    );
+    if (index < 0) return;
+    document
+      .querySelector<HTMLElement>(`[data-gallery-index="${index}"]`)
+      ?.focus();
+  }
+
+  function selectVisibleGroupPhoto(index: number) {
+    const entry = visibleGroupPhotos[index];
+    if (!entry) return;
+    activeGroupPhotoPath = entry.photo.path;
+    void focusActiveGroupPhoto(entry.photo.path);
+  }
+
+  function moveActiveGroupPhoto(delta: number) {
+    if (visibleGroupPhotos.length === 0) {
+      activeGroupPhotoPath = null;
+      return;
+    }
+    const current = activeGroupPhotoPath
+      ? visibleGroupPhotos.findIndex(
+          (entry) => entry.photo.path === activeGroupPhotoPath,
+        )
+      : -1;
+    const next =
+      current < 0
+        ? 0
+        : Math.max(0, Math.min(visibleGroupPhotos.length - 1, current + delta));
+    selectVisibleGroupPhoto(next);
+  }
+
+  function handleAllFoldersKeydown(event: KeyboardEvent) {
+    if (isTextEntry(event.target)) return;
+    if (get(shortcutHelpOpen)) return;
+    if (selectedModalImage || isSlideshowOpen) return;
+    if (showExportModal) return;
+    if (showClearAllConfirmation || showClearFolderConfirmation) return;
+    // Current Folder is rendered by the embedded Gallery, which owns
+    // its keyboard handling.
+    if ($favouriteScope === 'current') return;
+
+    const entries = visibleGroupPhotos;
+    if (entries.length === 0) return;
+    const activeIndex = activeGroupPhotoPath
+      ? entries.findIndex((entry) => entry.photo.path === activeGroupPhotoPath)
+      : -1;
+    const effectiveIndex = activeIndex >= 0 ? activeIndex : 0;
+    const activeEntry = entries[effectiveIndex];
+    if (!activeEntry) return;
+    const path = activeEntry.photo.path;
+    // The photo after the active one, or the one before it at the end of
+    // the list: where focus lands once the active photo leaves the list.
+    const nextEntry =
+      entries[effectiveIndex + 1] ?? entries[effectiveIndex - 1] ?? null;
+
+    if (shortcutMatches(event, 'move-right')) {
+      event.preventDefault();
+      moveActiveGroupPhoto(1);
+    } else if (shortcutMatches(event, 'move-left')) {
+      event.preventDefault();
+      moveActiveGroupPhoto(-1);
+    } else if (shortcutMatches(event, 'home')) {
+      event.preventDefault();
+      selectVisibleGroupPhoto(0);
+    } else if (shortcutMatches(event, 'end')) {
+      event.preventDefault();
+      selectVisibleGroupPhoto(entries.length - 1);
+    } else if (shortcutMatches(event, 'open-viewer')) {
+      event.preventDefault();
+      modalGroupPath = activeEntry.folderPath;
+      selectedModalImage = activeEntry.photo;
+      activeGroupPhotoPath = path;
+    } else if (shortcutMatches(event, 'unflag')) {
+      event.preventDefault();
+      void cullFlags.apply(path, 'unflag');
+      activeGroupPhotoPath = nextEntry?.photo.path ?? null;
+      if (nextEntry) void focusActiveGroupPhoto(nextEntry.photo.path);
+    } else if (shortcutMatches(event, 'pick')) {
+      event.preventDefault();
+      // Picking a picked favourite toggles it off, so it leaves the list
+      // just like unflag/reject; land on the next remaining photo.
+      const wasPicked = cullFlags.flagOf(path) === 'picked';
+      void cullFlags.apply(path, 'pick');
+      if (wasPicked) {
+        activeGroupPhotoPath = nextEntry?.photo.path ?? null;
+        if (nextEntry) void focusActiveGroupPhoto(nextEntry.photo.path);
+      }
+    } else if (shortcutMatches(event, 'reject')) {
+      event.preventDefault();
+      void cullFlags.apply(path, 'reject');
+      activeGroupPhotoPath = nextEntry?.photo.path ?? null;
+      if (nextEntry) void focusActiveGroupPhoto(nextEntry.photo.path);
+    }
+  }
+
+  function handleVisibleGroupFocusIn(event: FocusEvent) {
+    const target = event.target;
+    if (!(target instanceof HTMLElement)) return;
+    const card = target.closest<HTMLElement>('[data-gallery-index]');
+    if (!card) return;
+    const index = Number(card.dataset.galleryIndex);
+    const entry = visibleGroupPhotos[index];
+    if (entry) activeGroupPhotoPath = entry.photo.path;
+  }
+
+  function handleQuickExportFolder(folderPath: string) {
+    exportTargetFolder = folderPath;
+    showExportModal = true;
+  }
+
+  // Load once on enter. An $effect here can re-fire if refresh touches tracked state.
+  onMount(() => {
+    const stopProbe = startProbeSession('favourites');
+    probe('favourites.mount', {
+      favorites: get(favorites).size,
+      scope: get(favouriteScope),
+      folder: get(currentFolder),
+    });
+    void refreshFavourites().then(() => {
+      probe('favourites.refreshed', {
+        favorites: get(favorites).size,
+        photos: get(favouritePhotos).length,
+        groups: get(favouriteFolderGroups).length,
+        scope: get(favouriteScope),
+      });
+    });
+    return () => {
+      probe('favourites.unmount');
+      stopProbe();
+    };
+  });
+
+  $effect(() => {
+    setShortcutLayer('favourites', true);
+    probe('favourites.shortcutLayer', { active: true });
+    return () => {
+      setShortcutLayer('favourites', false);
+      probe('favourites.shortcutLayer', { active: false });
+    };
+  });
+
+  // Automatically adjust scope if no folder is open
+  $effect(() => {
+    if (!$currentFolder && $favouriteScope === 'current') {
+      favouriteScope.set('all');
+    }
+  });
+
+  // Current folder's photos, filtered against the picked set so unflagging
+  // in the embedded Gallery removes the photo immediately.
+  const currentFolderPhotos = $derived.by(() => {
+    if (!$currentFolder) return [];
+    return $favouritePhotos.filter(
+      (p) =>
+        isPathInsideFolder(p.path, $currentFolder!) && $favorites.has(p.path),
+    );
+  });
+
+  const activeFavouritesList = $derived.by(() =>
+    $favouriteScope === 'current'
+      ? currentFolderPhotos
+      : visibleFolderGroups.flatMap((group) => group.photos),
+  );
+
+  const keyboardActions = {
+    e: () => {
+      exportTargetFolder = null;
+      showExportModal = true;
+    },
+  };
+
+  async function handleClearCurrentFolder() {
+    if ($currentFolder) {
+      await favorites.clearPrefix($currentFolder);
+    }
+    showClearFolderConfirmation = false;
+  }
+
+  async function handleClearAllFavorites() {
+    await favorites.clear();
+    showClearAllConfirmation = false;
+  }
+
+  async function handleExport(
+    mode: 'copy' | 'move',
+    paths?: string[],
+    preserveFolderStructure = true,
+  ) {
+    stopRequested = false;
+    try {
+      isExporting = true;
+      exportStatus = 'Preparing export...';
+      // Cleared before the folder dialog so Cancel during that dialog is not
+      // wiped when the export command starts, and a previous run cannot stick.
+      await invoke('begin_export');
+      const totalExporting = paths ? paths.length : $favorites.size;
+      unlistenExport = await listen('export-progress', (event) => {
+        if (stopRequested) return;
+        exportStatus = `Exporting ${event.payload} / ${totalExporting} files...`;
+      });
+
+      const exported = await exportFavorites(
+        mode,
+        paths,
+        preserveFolderStructure,
+        () => stopRequested,
+      );
+
+      showExportModal = false;
+      if (exported) {
+        await refreshFavourites();
+        exportResultMode = mode;
+        exportResultDestination = exported.destination;
+        exportResultReport = exported.report;
+        showExportResult = true;
+      }
+    } catch (error) {
+      logError(`Export failed: ${error}`);
+      showExportModal = false;
+      const detail = describeExportError(error);
+      exportResultMode = mode;
+      exportResultDestination = '';
+      exportResultReport = {
+        copied: 0,
+        renamed: 0,
+        skipped: 0,
+        failed: Math.max(paths?.length ?? 0, 1),
+        failures: [
+          {
+            path: '',
+            reason: detail,
+          },
+        ],
+        cancelled: false,
+        total: Math.max(paths?.length ?? 0, 1),
+      };
+      showExportResult = true;
+    } finally {
+      stopExportListener();
+      isExporting = false;
+      exportStatus = '';
+      exportTargetFolder = null;
+      stopRequested = false;
+    }
+  }
+</script>
+
+<KeyboardShortcuts actions={keyboardActions} />
+
+<svelte:window onkeydown={handleAllFoldersKeydown} />
+
+<div class="flex h-full flex-col overflow-hidden bg-background">
+  {#if $favorites.size === 0 && !$isLoadingFavourites}
+    <div
+      class="flex h-full flex-col items-center justify-center p-4 text-center"
+    >
+      <div
+        class="mb-6 flex h-20 w-20 items-center justify-center rounded-2xl bg-primary/10 text-primary"
+      >
+        <FlagIcon size={40} strokeWidth={1.5} />
+      </div>
+      <h2 class="text-2xl font-bold tracking-tight text-foreground">
+        No Picks Yet
+      </h2>
+      <p class="mt-2 max-w-xs leading-relaxed text-muted-foreground">
+        Browse your library and mark your best shots with a flag to see them
+        here.
+      </p>
+      <Button href="/" variant="outline" class="mt-8">Back to Library</Button>
+    </div>
+  {:else}
+    <!-- Top Action & Scope Control Bar -->
+    <div
+      class="z-10 flex shrink-0 flex-wrap items-center justify-between gap-4 border-b bg-background/80 p-4 backdrop-blur-md lg:px-6"
+    >
+      <!-- Scope Switcher Pill -->
+      <div class="flex items-center gap-3">
+        {#if $currentFolder}
+          <div class="flex items-center rounded-lg border bg-muted/40 p-1">
+            <button
+              class={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-all ${
+                $favouriteScope === 'current'
+                  ? 'shadow-xs bg-background text-foreground'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+              onclick={() => {
+                favouriteScope.set('current');
+                refreshFavourites();
+              }}
+            >
+              <FolderIcon size={14} />
+              <span>Current Folder</span>
+              <span
+                class="rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] font-bold text-primary"
+              >
+                {$currentFolderFavoritesCount}
+              </span>
+            </button>
+
+            <button
+              class={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-all ${
+                $favouriteScope === 'all'
+                  ? 'shadow-xs bg-background text-foreground'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+              onclick={() => {
+                favouriteScope.set('all');
+                refreshFavourites();
+              }}
+            >
+              <LayersIcon size={14} />
+              <span>All Folders</span>
+              <span
+                class="rounded-full bg-muted-foreground/15 px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground"
+              >
+                {$favorites.size}
+              </span>
+            </button>
+          </div>
+        {:else}
+          <div class="flex items-center gap-2">
+            <span class="text-sm font-semibold tracking-tight text-foreground">
+              <span
+                class="mr-1 rounded-md bg-primary/10 px-2 py-1 text-primary"
+              >
+                {$favorites.size}
+              </span>
+              Photos Selected Across All Folders
+            </span>
+          </div>
+        {/if}
+      </div>
+
+      <!-- Action Buttons -->
+      <div class="flex items-center gap-2.5">
+        {#if $favouriteScope === 'current' && $currentFolder && $currentFolderFavoritesCount > 0}
+          <Button
+            variant="outline"
+            size="sm"
+            onclick={() => (showClearFolderConfirmation = true)}
+            class="text-xs"
+          >
+            Clear Current Selection
+          </Button>
+        {:else if $favouriteScope === 'all' && $favorites.size > 0}
+          <Button
+            variant="outline"
+            size="sm"
+            onclick={() => (showClearAllConfirmation = true)}
+            class="text-xs"
+          >
+            Clear All
+          </Button>
+        {/if}
+
+        {#if activeFavouritesList.length > 0}
+          <Button
+            variant="outline"
+            size="sm"
+            onclick={() => (isSlideshowOpen = true)}
+            class="gap-1.5 text-xs font-medium transition-colors hover:border-primary/50 hover:text-primary"
+            title="Start Slideshow of Picks"
+          >
+            <Play size={13} class="fill-current text-primary" />
+            <span>Slideshow</span>
+          </Button>
+        {/if}
+
+        <Button
+          variant="default"
+          size="sm"
+          onclick={() => {
+            exportTargetFolder = null;
+            showExportModal = true;
+          }}
+          class="gap-1.5 text-xs font-medium"
+        >
+          <DownloadIcon size={14} />
+          <span>Export</span>
+        </Button>
+      </div>
+    </div>
+
+    <!-- Main Content Area -->
+    <div class="min-h-0 flex-1 overflow-hidden">
+      {#if $favouriteScope === 'current' && $currentFolder}
+        <!-- View 1: Current Folder Picks -->
+        {#if currentFolderPhotos.length === 0}
+          <div
+            class="flex h-full flex-col items-center justify-center p-6 text-center"
+          >
+            <div
+              class="mb-4 flex h-14 w-14 items-center justify-center rounded-xl bg-muted text-muted-foreground"
+            >
+              <FolderIcon size={28} />
+            </div>
+            <h3 class="text-lg font-semibold text-foreground">
+              No Picks in This Folder
+            </h3>
+            <p class="mt-1 max-w-sm text-xs text-muted-foreground">
+              You haven't picked any photos in <code
+                class="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px]"
+                >{folderDisplayName($currentFolder)}</code
+              >.
+            </p>
+            <div class="mt-6 flex items-center gap-3">
+              <Button href="/" variant="outline" size="sm">
+                Browse Folder
+              </Button>
+              {#if $favorites.size > 0}
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onclick={() => {
+                    favouriteScope.set('all');
+                    refreshFavourites();
+                  }}
+                >
+                  View All Folders ({$favorites.size})
+                </Button>
+              {/if}
+            </div>
+          </div>
+        {:else}
+          <div class="h-full min-h-0">
+            <Gallery
+              photos={currentFolderPhotos}
+              embedded
+              source="favourites"
+            />
+          </div>
+        {/if}
+      {:else}
+        <!-- Match main: accordion + CSS grid ImageCards. No loading gate. -->
+        <div
+          class="custom-scrollbar h-full min-h-0 overflow-y-auto p-4 lg:p-6"
+          onfocusin={handleVisibleGroupFocusIn}
+        >
+          <div class="space-y-6">
+            {#each visibleFolderGroups as group (group.folder_path)}
+              {@const isCollapsed = collapsedFolders.has(group.folder_path)}
+              <div
+                class="shadow-xs backdrop-blur-xs rounded-xl border bg-card/60 transition-all"
+              >
+                <div
+                  class="flex items-center justify-between border-b bg-muted/30 px-4 py-3"
+                >
+                  <button
+                    type="button"
+                    class="flex min-w-0 items-center gap-2.5 text-left transition-opacity hover:opacity-80"
+                    onclick={() => toggleFolderCollapse(group.folder_path)}
+                  >
+                    {#if isCollapsed}
+                      <ChevronRightIcon
+                        size={16}
+                        class="shrink-0 text-muted-foreground"
+                      />
+                    {:else}
+                      <ChevronDownIcon
+                        size={16}
+                        class="shrink-0 text-muted-foreground"
+                      />
+                    {/if}
+                    <FolderIcon size={18} class="shrink-0 text-primary" />
+                    <div class="min-w-0">
+                      <div class="flex items-center gap-2">
+                        <span
+                          class="truncate text-sm font-semibold text-foreground"
+                        >
+                          {group.folder_name}
+                        </span>
+                        <span
+                          class="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-bold text-primary"
+                        >
+                          {group.count}
+                        </span>
+                      </div>
+                      <p class="truncate text-[11px] text-muted-foreground">
+                        {group.folder_path}
+                      </p>
+                    </div>
+                  </button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    class="h-7 gap-1 text-xs text-muted-foreground hover:text-foreground"
+                    onclick={() => handleQuickExportFolder(group.folder_path)}
+                  >
+                    <DownloadIcon size={12} />
+                    <span class="hidden sm:inline">Export Folder</span>
+                  </Button>
+                </div>
+                {#if !isCollapsed}
+                  <div class="p-4">
+                    <div
+                      class="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8"
+                    >
+                      {#each group.photos as photo (photo.path)}
+                        <ImageCard
+                          {photo}
+                          isActive={photo.path ===
+                            effectiveActiveGroupPhotoPath}
+                          tabindex={photo.path === effectiveActiveGroupPhotoPath
+                            ? 0
+                            : -1}
+                          galleryIndex={visibleGroupIndexByPath.get(
+                            photo.path,
+                          ) ?? 0}
+                          handleImageClick={(p) =>
+                            handleImageClickInGroup(p, group.folder_path)}
+                        />
+                      {/each}
+                    </div>
+                  </div>
+                {/if}
+              </div>
+            {/each}
+          </div>
+        </div>
+      {/if}
+    </div>
+  {/if}
+</div>
+
+<ImageModal
+  bind:selectedImage={selectedModalImage}
+  photos={modalPhotos}
+  onClose={() => {
+    selectedModalImage = null;
+    modalGroupPath = null;
+  }}
+/>
+
+<!-- Slideshow Modal -->
+<SlideshowModal
+  bind:open={isSlideshowOpen}
+  photos={activeFavouritesList}
+  onClose={() => (isSlideshowOpen = false)}
+/>
+
+<!-- Export Modal -->
+<ExportModal
+  bind:open={showExportModal}
+  folderGroups={visibleFolderGroups}
+  currentFolderPath={exportTargetFolder ||
+    ($favouriteScope === 'current' ? $currentFolder : null)}
+  onExport={handleExport}
+  onStop={requestStopExport}
+  onCancel={() => {
+    showExportModal = false;
+    exportTargetFolder = null;
+  }}
+  {isExporting}
+  {exportStatus}
+/>
+
+<ExportResultModal
+  bind:open={showExportResult}
+  report={exportResultReport}
+  destination={exportResultDestination}
+  mode={exportResultMode}
+  onClose={() => {
+    showExportResult = false;
+  }}
+/>
+
+<!-- Confirmation for Clear Current Folder -->
+<ConfirmationModal
+  bind:open={showClearFolderConfirmation}
+  title="Clear Current Folder Picks"
+  description={`Are you sure you want to remove all picks from ${$currentFolder ? folderDisplayName($currentFolder) : 'this folder'}?`}
+  confirmText="Clear Folder"
+  cancelText="Cancel"
+  variant="destructive"
+  icon={TrashIcon}
+  onConfirm={handleClearCurrentFolder}
+  onCancel={() => (showClearFolderConfirmation = false)}
+/>
+
+<!-- Confirmation for Clear All -->
+<ConfirmationModal
+  bind:open={showClearAllConfirmation}
+  title="Clear All Picks"
+  description="Are you sure you want to clear all picks across all folders? This action cannot be undone."
+  confirmText="Clear All"
+  cancelText="Cancel"
+  variant="destructive"
+  icon={TrashIcon}
+  onConfirm={handleClearAllFavorites}
+  onCancel={() => (showClearAllConfirmation = false)}
+/>
+
+<style>
+  .custom-scrollbar::-webkit-scrollbar {
+    width: 6px;
+  }
+  .custom-scrollbar::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .custom-scrollbar::-webkit-scrollbar-thumb {
+    background: rgba(0, 0, 0, 0.1);
+    border-radius: 10px;
+  }
+  :global(.dark) .custom-scrollbar::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.1);
+  }
+</style>

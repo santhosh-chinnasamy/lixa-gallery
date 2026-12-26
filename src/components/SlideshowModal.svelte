@@ -21,7 +21,7 @@
     shortcutHelpOpen,
     shortcutMatches,
   } from '$lib/shortcuts';
-  import Heart from '@lucide/svelte/icons/heart';
+  import Flag from '@lucide/svelte/icons/flag';
   import Play from '@lucide/svelte/icons/play';
   import Pause from '@lucide/svelte/icons/pause';
   import SkipForward from '@lucide/svelte/icons/skip-forward';
@@ -397,11 +397,11 @@
   }
 
   function toggleFavorite() {
-    mark('pick', false);
+    mark('pick', true);
   }
 
   function toggleReject() {
-    mark('reject', false);
+    mark('reject', true);
   }
 
   async function toggleFullscreen() {
@@ -991,7 +991,7 @@
 
         <div class="mx-1 h-5 w-px bg-white/20"></div>
 
-        <!-- Favorite Button -->
+        <!-- Pick Button -->
         <Button
           variant="ghost"
           size="icon"
@@ -1006,7 +1006,7 @@
           title={isFavourite ? 'Picked (P)' : 'Pick (P)'}
           aria-pressed={isFavourite}
         >
-          <Heart size={16} class={isFavourite ? 'fill-current' : ''} />
+          <Flag size={16} class={isFavourite ? 'fill-current' : ''} />
         </Button>
 
         <Button

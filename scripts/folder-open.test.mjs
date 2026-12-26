@@ -21,7 +21,7 @@ test('creation-time style failures stay human and include the folder', () => {
 test('favourite toggle errors explain the failed write', () => {
   assert.equal(
     favouriteToggleError(new Error('database is locked')),
-    "Couldn't update favourite. database is locked",
+    "Couldn't update pick. database is locked",
   );
   assert.equal(errorText({ message: '  disk full  ' }), 'disk full');
   assert.equal(errorText(null), 'Something went wrong.');

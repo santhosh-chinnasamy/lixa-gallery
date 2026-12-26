@@ -20,7 +20,7 @@
 
   // WebKit: `nav.from?.url.pathname` throws when `from` exists but `url` is
   // null (`?.` only guards one hop). That unhandled rejection aborts SvelteKit
-  // client start, so every <a> becomes a full reload and Favourites feels stuck.
+  // client start, so every <a> becomes a full reload and Picks feels stuck.
   beforeNavigate((nav) => {
     try {
       probe('nav.before', {
