@@ -289,22 +289,22 @@ fn find_xmp_value(xml: &str, names: &[&str]) -> Option<String> {
             continue;
         }
         let rest = &xml[i..];
-        if rest.starts_with("<!--") {
-            if let Some(end) = rest[4..].find("-->") {
+        if let Some(after) = rest.strip_prefix("<!--") {
+            if let Some(end) = after.find("-->") {
                 i += 4 + end + 3;
                 continue;
             }
             break;
         }
-        if rest.starts_with("<![CDATA[") {
-            if let Some(end) = rest[9..].find("]]>") {
+        if let Some(after) = rest.strip_prefix("<![CDATA[") {
+            if let Some(end) = after.find("]]>") {
                 i += 9 + end + 3;
                 continue;
             }
             break;
         }
-        if rest.starts_with("<?") {
-            if let Some(end) = rest[2..].find("?>") {
+        if let Some(after) = rest.strip_prefix("<?") {
+            if let Some(end) = after.find("?>") {
                 i += 2 + end + 2;
                 continue;
             }
@@ -524,7 +524,7 @@ fn strip_owned_child_elements(body: &str, names: &[&str]) -> String {
                 let after = start + needle.len();
                 if let Some(&b) = out.as_bytes().get(after) {
                     if b.is_ascii_whitespace() || b == b'/' || b == b'>' {
-                        if earliest.map_or(true, |(s, _)| start < s) {
+                        if earliest.is_none_or(|(s, _)| start < s) {
                             earliest = Some((start, name));
                         }
                         break;
@@ -596,8 +596,8 @@ pub fn merge_xmp(existing_xml: Option<&str>, update: &XmpMetadata) -> String {
         let start_tag = &xml[open_start..open_end];
         let mut out = String::with_capacity(xml.len() + description.len() + 32);
         out.push_str(&xml[..open_start]);
-        if start_tag.ends_with("/>") {
-            out.push_str(&start_tag[..start_tag.len() - 2]);
+        if let Some(prefix) = start_tag.strip_suffix("/>") {
+            out.push_str(prefix);
             out.push('>');
             out.push_str(&description);
             out.push_str("</rdf:RDF>");
