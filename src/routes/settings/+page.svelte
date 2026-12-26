@@ -34,6 +34,7 @@
   import SunIcon from '@lucide/svelte/icons/sun';
   import MoonIcon from '@lucide/svelte/icons/moon';
   import MonitorIcon from '@lucide/svelte/icons/monitor';
+  import GithubIcon from '@lucide/svelte/icons/github';
 
   let logDirPath = $state<string>('');
   let isCopied = $state(false);
@@ -477,6 +478,45 @@
                 PRIVACY.md
               </a>
               .
+            </p>
+          </Card.Content>
+        </Card.Root>
+
+        <!-- About -->
+        <Card.Root class="shadow-sm">
+          <Card.Header>
+            <div class="flex items-center gap-2">
+              <InfoIcon class="h-5 w-5 text-primary" />
+              <Card.Title>About</Card.Title>
+            </div>
+          </Card.Header>
+          <Card.Content class="space-y-2">
+            <p class="text-xs leading-relaxed text-muted-foreground">
+              Lixa Gallery is a local desktop app for culling shoots. Photos,
+              picks and thumbnails stay on this device — nothing is uploaded or
+              synced.
+            </p>
+            <p
+              class="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground"
+            >
+              <a
+                class="inline-flex items-center gap-1.5 font-medium text-primary underline underline-offset-2"
+                href="https://github.com/santhosh-chinnasamy/lixa-gallery"
+                target="_blank"
+                rel="noreferrer"
+              >
+                <GithubIcon class="h-3.5 w-3.5" />
+                GitHub Repository
+              </a>
+              <span aria-hidden="true">·</span>
+              <a
+                class="font-medium text-primary underline underline-offset-2"
+                href="https://github.com/santhosh-chinnasamy/lixa-gallery/blob/develop/PRIVACY.md"
+                target="_blank"
+                rel="noreferrer"
+              >
+                PRIVACY.md
+              </a>
             </p>
           </Card.Content>
         </Card.Root>
