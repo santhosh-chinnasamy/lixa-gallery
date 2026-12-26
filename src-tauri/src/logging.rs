@@ -119,6 +119,162 @@ fn snapshot_buffer(buffer: &Arc<Mutex<LogRingBuffer>>) -> Vec<String> {
     }
 }
 
+/// Replace `home_dir` with `~` and redact other obvious absolute file paths
+/// (for example `/home/bob/...`, `/Users/bob/...`, or `C:\Users\bob\...`)
+/// as `<path>`.
+///
+/// Relative paths and ordinary log text — timestamps, error codes, ratios —
+/// are left unchanged. Callers that must not include paths should always run
+/// log lines through this helper; only an explicit user choice to include
+/// paths should skip it.
+pub fn scrub_paths(text: &str, home_dir: Option<&str>) -> String {
+    let without_home = match home_dir {
+        Some(home) => replace_home_dir(text, home),
+        None => text.to_string(),
+    };
+    redact_absolute_paths(&without_home)
+}
+
+fn replace_home_dir(text: &str, home: &str) -> String {
+    // A trailing separator would otherwise hide the separator that follows
+    // the home directory in the text (for example `/home/alice/`).
+    let home = home.trim_end_matches(['/', '\\']);
+    if home.len() <= 1 {
+        return text.to_string();
+    }
+
+    // Windows drive paths are case-insensitive; POSIX paths are not.
+    let case_insensitive = home.contains('\\') || home.get(1..2) == Some(":");
+
+    let mut result = String::with_capacity(text.len());
+    let mut idx = 0;
+    while idx < text.len() {
+        let rest = &text[idx..];
+        let matches = rest.len() >= home.len()
+            && rest.is_char_boundary(home.len())
+            && if case_insensitive {
+                rest[..home.len()].eq_ignore_ascii_case(home)
+            } else {
+                rest.starts_with(home)
+            };
+
+        if matches {
+            let after_idx = idx + home.len();
+            let after = text[after_idx..].chars().next();
+            // Do not shrink `/home/alice2/...` to `~2/...`: the home
+            // directory must end at a separator or other non-path character.
+            let boundary_after = match after {
+                None => true,
+                Some(c) => !c.is_alphanumeric() && !matches!(c, '_' | '-' | '.'),
+            };
+            if boundary_after {
+                result.push('~');
+                idx = after_idx;
+                continue;
+            }
+        }
+
+        let ch = rest.chars().next().unwrap();
+        result.push(ch);
+        idx += ch.len_utf8();
+    }
+    result
+}
+
+fn is_path_char(c: char) -> bool {
+    c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | '/' | '\\' | '%' | '~' | '@' | '+')
+}
+
+fn is_path_boundary(c: Option<char>) -> bool {
+    match c {
+        None => true,
+        Some(c) => {
+            c.is_whitespace()
+                || matches!(
+                    c,
+                    '"' | '\'' | '=' | '(' | '[' | '{' | ',' | ':' | ';' | '`' | '>'
+                )
+        }
+    }
+}
+
+fn redact_absolute_paths(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut result = String::with_capacity(text.len());
+    let mut i = 0;
+
+    while i < chars.len() {
+        let prev = if i == 0 { None } else { Some(chars[i - 1]) };
+        let boundary = is_path_boundary(prev);
+
+        // Windows drive path: `C:\Users\bob\file.jpg` or `C:/Users/bob/file.jpg`.
+        if boundary
+            && chars[i].is_ascii_alphabetic()
+            && i + 2 < chars.len()
+            && chars[i + 1] == ':'
+            && (chars[i + 2] == '\\' || chars[i + 2] == '/')
+        {
+            let start = i;
+            i += 2;
+            while i < chars.len() && is_path_char(chars[i]) {
+                i += 1;
+            }
+            let token: String = chars[start..i].iter().collect();
+            if token[2..].chars().any(|c| c.is_alphanumeric()) {
+                result.push_str("<path>");
+            } else {
+                result.push_str(&token);
+            }
+            continue;
+        }
+
+        // UNC path: `\\server\share\file.jpg`.
+        if boundary && chars[i] == '\\' && i + 1 < chars.len() && chars[i + 1] == '\\' {
+            let start = i;
+            while i < chars.len() && is_path_char(chars[i]) {
+                i += 1;
+            }
+            let token: String = chars[start..i].iter().collect();
+            let segments = token
+                .split(['\\', '/'])
+                .filter(|segment| !segment.is_empty())
+                .count();
+            if segments >= 2 {
+                result.push_str("<path>");
+            } else {
+                result.push_str(&token);
+            }
+            continue;
+        }
+
+        // POSIX absolute path with at least two segments, e.g.
+        // `/home/bob/file.jpg`, `/Users/bob/file.jpg`, `/tmp/file.log`.
+        // Requiring a boundary and two segments preserves dates
+        // (`2026/12/26`), ratios (`1/2`), `and/or`, and URLs (`https://...`).
+        if boundary && chars[i] == '/' && !(i + 1 < chars.len() && chars[i + 1] == '/') {
+            let start = i;
+            while i < chars.len() && is_path_char(chars[i]) {
+                i += 1;
+            }
+            let token: String = chars[start..i].iter().collect();
+            let segments = token
+                .split('/')
+                .filter(|segment| !segment.is_empty())
+                .count();
+            if segments >= 2 {
+                result.push_str("<path>");
+            } else {
+                result.push_str(&token);
+            }
+            continue;
+        }
+
+        result.push(chars[i]);
+        i += 1;
+    }
+    result
+}
+
 pub struct FlightRecorderLogger {
     ring_buffer: Arc<Mutex<LogRingBuffer>>,
     stdout_enabled: bool,
@@ -193,6 +349,28 @@ pub fn get_log_dir() -> Option<&'static PathBuf> {
 
 pub fn get_ring_buffer() -> Option<Arc<Mutex<LogRingBuffer>>> {
     RECORDER.get().cloned()
+}
+
+/// Return the most recent `max_lines` lines from the in-memory ring buffer.
+///
+/// When `scrub` is true each line is passed through [`scrub_paths`] with the
+/// given `home_dir`; when false lines are returned exactly as logged.
+pub fn recent_log_lines(max_lines: usize, scrub: bool, home_dir: Option<&str>) -> Vec<String> {
+    if max_lines == 0 {
+        return Vec::new();
+    }
+    let entries = get_ring_buffer()
+        .map(|buffer| snapshot_buffer(&buffer))
+        .unwrap_or_default();
+    let start = entries.len().saturating_sub(max_lines);
+    let tail = &entries[start..];
+    if scrub {
+        tail.iter()
+            .map(|line| scrub_paths(line, home_dir))
+            .collect()
+    } else {
+        tail.to_vec()
+    }
 }
 
 /// Platform log dir matching Tauri's `app_log_dir` conventions.
@@ -437,5 +615,87 @@ mod tests {
 
         let snap = snapshot_buffer(&buffer);
         assert_eq!(snap, vec!["before poison".to_string()]);
+    }
+
+    #[test]
+    fn test_scrub_paths_posix_home() {
+        let text = "failed to open /home/alice/Pictures/DSC04630.JPG: permission denied";
+        assert_eq!(
+            scrub_paths(text, Some("/home/alice")),
+            "failed to open ~/Pictures/DSC04630.JPG: permission denied"
+        );
+        // A trailing separator on the home directory makes no difference.
+        assert_eq!(
+            scrub_paths(text, Some("/home/alice/")),
+            "failed to open ~/Pictures/DSC04630.JPG: permission denied"
+        );
+        // `/home/alice2` is a different home, so it is redacted whole.
+        assert_eq!(
+            scrub_paths("/home/alice2/Pictures/a.jpg", Some("/home/alice")),
+            "<path>"
+        );
+    }
+
+    #[test]
+    fn test_scrub_paths_posix_absolute_paths_without_home() {
+        assert_eq!(
+            scrub_paths("opened /home/bob/Pictures/a.jpg", None),
+            "opened <path>"
+        );
+        assert_eq!(
+            scrub_paths("opened /Users/bob/Pictures/a.jpg", None),
+            "opened <path>"
+        );
+        assert_eq!(scrub_paths("opened /tmp/a.log", None), "opened <path>");
+        // Another user's file under my home argument is still redacted.
+        assert_eq!(
+            scrub_paths("opened /home/bob/Pictures/a.jpg", Some("/home/alice")),
+            "opened <path>"
+        );
+    }
+
+    #[test]
+    fn test_scrub_paths_windows_paths() {
+        assert_eq!(
+            scrub_paths(
+                r"failed C:\Users\alice\Pictures\a.jpg code 5",
+                Some(r"C:\Users\alice"),
+            ),
+            r"failed ~\Pictures\a.jpg code 5"
+        );
+        assert_eq!(
+            scrub_paths(r"failed C:\Users\bob\Pictures\a.jpg", None),
+            "failed <path>"
+        );
+        assert_eq!(
+            scrub_paths("failed C:/Users/bob/Pictures/a.jpg", None),
+            "failed <path>"
+        );
+        assert_eq!(
+            scrub_paths(
+                r"failed C:\Users\bob\Pictures\a.jpg",
+                Some(r"C:\Users\alice")
+            ),
+            "failed <path>"
+        );
+    }
+
+    #[test]
+    fn test_scrub_paths_preserves_non_path_log_text() {
+        let text = "[2026-12-26][10:00:00.123][INFO][lixa_gallery] \
+                    failed code=0x80070005 date=2026/12/26 ratio=1/2 and/or retry";
+        assert_eq!(scrub_paths(text, Some("/home/alice")), text);
+        assert_eq!(scrub_paths(text, None), text);
+        // Relative paths are not absolute and stay as they are.
+        assert_eq!(
+            scrub_paths("opened Pictures/a.jpg", Some("/home/alice")),
+            "opened Pictures/a.jpg"
+        );
+    }
+
+    #[test]
+    fn test_recent_log_lines_zero_is_empty() {
+        assert!(recent_log_lines(0, true, Some("/home/alice")).is_empty());
+        assert!(recent_log_lines(0, false, None).is_empty());
     }
 }

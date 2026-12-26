@@ -203,6 +203,7 @@ pub fn run() {
             commands::get_folder_tree,
             commands::open_logs_dir,
             commands::get_log_dir,
+            commands::build_diagnostic_report,
             commands::ensure_thumbnail_path,
             commands::ensure_preview_path,
             commands::preview_is_cached,

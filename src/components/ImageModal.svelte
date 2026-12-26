@@ -7,7 +7,7 @@
   import { LruCache, VIEWER_PRELOAD_LIMIT } from '$lib/lruCache';
   import { cn } from '$lib/utils';
   import { fade, scale as scaleTransition } from 'svelte/transition';
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { get } from 'svelte/store';
   import {
     currentFolder,
@@ -34,6 +34,13 @@
   import { previewUrl } from '$lib/thumbnail';
   import { probe, probeWarn } from '$lib/debugProbe';
   import { webviewSafeImageSrc } from '$lib/protocolImage';
+  import {
+    clampPanOffsets,
+    fitScaleFor,
+    scaleForOneToOne,
+    zoomLabel,
+    zoomTowardPoint,
+  } from '$lib/viewerZoom';
   import Filename from './Filename.svelte';
   import X from '@lucide/svelte/icons/x';
   import Info from '@lucide/svelte/icons/info';
@@ -113,12 +120,36 @@
   let zoomScale = $state(1.0);
   let offsetX = $state(0);
   let offsetY = $state(0);
+  let zoomLocked = $state(false);
   let isDragging = $state(false);
   let activeFilter = $state<'none' | 'grayscale' | 'sepia' | 'invert'>('none');
 
   let imageEl = $state<HTMLImageElement | null>(null);
+  let containerEl = $state<HTMLDivElement | null>(null);
   let containerWidth = $state(0);
   let containerHeight = $state(0);
+
+  // Last pointer position relative to the image container center.
+  let pointerRelX = $state(0);
+  let pointerRelY = $state(0);
+
+  const oneToOneScale = $derived(
+    scaleForOneToOne(imageWidth, imageHeight, containerWidth, containerHeight),
+  );
+  const maxZoom = $derived(Math.min(16.0, Math.max(5.0, oneToOneScale)));
+  const zoomDisplayLabel = $derived(
+    zoomLabel(
+      zoomScale,
+      imageWidth,
+      imageHeight,
+      containerWidth,
+      containerHeight,
+    ),
+  );
+  const isFitted = $derived(zoomScale <= 1.001);
+  const isOneToOne = $derived(
+    !isFitted && Math.abs(zoomScale - oneToOneScale) < 0.01,
+  );
 
   // Mouse drag coordinates
   let startX = 0;
@@ -187,6 +218,11 @@
     if (shortcutMatches(event, 'zoom-reset')) {
       event.preventDefault();
       resetZoom();
+      return;
+    }
+    if (shortcutMatches(event, 'zoom-toggle')) {
+      event.preventDefault();
+      toggleZoomOneToOne();
       return;
     }
 
@@ -322,21 +358,37 @@
     return Math.max(min, Math.min(max, val));
   }
 
+  function getRenderedSize() {
+    if (imageEl && imageEl.clientWidth > 0 && imageEl.clientHeight > 0) {
+      return { width: imageEl.clientWidth, height: imageEl.clientHeight };
+    }
+    const fitScale = fitScaleFor(
+      imageWidth,
+      imageHeight,
+      containerWidth,
+      containerHeight,
+    );
+    const shownFitScale = Math.min(1, fitScale);
+    return {
+      width: imageWidth > 0 ? imageWidth * shownFitScale : containerWidth,
+      height: imageHeight > 0 ? imageHeight * shownFitScale : containerHeight,
+    };
+  }
+
   function getBounds() {
-    if (!imageEl || !containerWidth || !containerHeight) {
+    if (!containerWidth || !containerHeight) {
       return { minX: 0, maxX: 0, minY: 0, maxY: 0 };
     }
-    const renderedWidth = imageEl.clientWidth;
-    const renderedHeight = imageEl.clientHeight;
+    const rendered = getRenderedSize();
 
     // Bounds check to prevent panning empty space when zoomed image fits or exceeds screen
     const maxOffsetX = Math.max(
       0,
-      (renderedWidth * zoomScale - containerWidth) / 2,
+      (rendered.width * zoomScale - containerWidth) / 2,
     );
     const maxOffsetY = Math.max(
       0,
-      (renderedHeight * zoomScale - containerHeight) / 2,
+      (rendered.height * zoomScale - containerHeight) / 2,
     );
     return {
       minX: -maxOffsetX,
@@ -347,17 +399,87 @@
   }
 
   function clampOffsets() {
-    const bounds = getBounds();
-    offsetX = clamp(offsetX, bounds.minX, bounds.maxX);
-    offsetY = clamp(offsetY, bounds.minY, bounds.maxY);
+    const rendered = getRenderedSize();
+    const bounded = clampPanOffsets(
+      offsetX,
+      offsetY,
+      rendered.width,
+      rendered.height,
+      zoomScale,
+      containerWidth,
+      containerHeight,
+    );
+    offsetX = bounded.offsetX;
+    offsetY = bounded.offsetY;
+  }
+
+  function pointerRelativeTo(e: MouseEvent | WheelEvent) {
+    const el = containerEl;
+    if (!el) return { x: pointerRelX, y: pointerRelY };
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) {
+      return { x: pointerRelX, y: pointerRelY };
+    }
+    return {
+      x: e.clientX - (rect.left + rect.width / 2),
+      y: e.clientY - (rect.top + rect.height / 2),
+    };
+  }
+
+  function zoomTo(targetScale: number, relX = pointerRelX, relY = pointerRelY) {
+    const nextScale = clamp(targetScale, 1.0, maxZoom);
+    if (nextScale <= 1.001) {
+      resetZoom();
+      return;
+    }
+    const moved = zoomTowardPoint(
+      zoomScale,
+      nextScale,
+      offsetX,
+      offsetY,
+      relX,
+      relY,
+    );
+    const rendered = getRenderedSize();
+    const bounded = clampPanOffsets(
+      moved.offsetX,
+      moved.offsetY,
+      rendered.width,
+      rendered.height,
+      moved.scale,
+      containerWidth,
+      containerHeight,
+    );
+    zoomScale = moved.scale;
+    offsetX = bounded.offsetX;
+    offsetY = bounded.offsetY;
+  }
+
+  function toggleZoomOneToOne() {
+    if (zoomScale > 1.001) {
+      resetZoom();
+      return;
+    }
+    const target = scaleForOneToOne(
+      imageWidth,
+      imageHeight,
+      containerWidth,
+      containerHeight,
+    );
+    if (target <= 1.001) return;
+    zoomTo(target, pointerRelX, pointerRelY);
+  }
+
+  function toggleZoomLock() {
+    zoomLocked = !zoomLocked;
   }
 
   function zoomIn() {
-    zoomScale = Math.min(5.0, zoomScale + 0.5);
+    zoomTo(zoomScale + 0.5);
   }
 
   function zoomOut() {
-    zoomScale = Math.max(1.0, zoomScale - 0.5);
+    zoomTo(zoomScale - 0.5);
   }
 
   function resetAll() {
@@ -378,6 +500,21 @@
 
   function handleWindowMouseMove(e: MouseEvent) {
     resetUITimer();
+    const el = containerEl;
+    if (el) {
+      const rect = el.getBoundingClientRect();
+      if (
+        rect.width > 0 &&
+        rect.height > 0 &&
+        e.clientX >= rect.left &&
+        e.clientX <= rect.right &&
+        e.clientY >= rect.top &&
+        e.clientY <= rect.bottom
+      ) {
+        pointerRelX = e.clientX - (rect.left + rect.width / 2);
+        pointerRelY = e.clientY - (rect.top + rect.height / 2);
+      }
+    }
     if (!isDragging) return;
     const bounds = getBounds();
     offsetX = clamp(e.clientX - startX, bounds.minX, bounds.maxX);
@@ -391,28 +528,37 @@
 
   function handleDoubleClick(e: MouseEvent) {
     e.preventDefault();
-    if (zoomScale > 1.0) {
-      zoomScale = 1.0;
-      offsetX = 0;
-      offsetY = 0;
-    } else {
-      zoomScale = 2.5;
-      offsetX = 0;
-      offsetY = 0;
+    const rel = pointerRelativeTo(e);
+    pointerRelX = rel.x;
+    pointerRelY = rel.y;
+    if (zoomScale > 1.001) {
+      resetZoom();
+      return;
     }
+    const target = scaleForOneToOne(
+      imageWidth,
+      imageHeight,
+      containerWidth,
+      containerHeight,
+    );
+    if (target <= 1.001) return;
+    zoomTo(target, rel.x, rel.y);
   }
 
   function handleWheel(e: WheelEvent) {
     if (!imageLoaded) return;
     e.preventDefault();
+    const rel = pointerRelativeTo(e);
+    pointerRelX = rel.x;
+    pointerRelY = rel.y;
     const zoomFactor = 1.1;
     let newScale = zoomScale;
     if (e.deltaY < 0) {
-      newScale = Math.min(5.0, zoomScale * zoomFactor);
+      newScale = Math.min(maxZoom, zoomScale * zoomFactor);
     } else {
       newScale = Math.max(1.0, zoomScale / zoomFactor);
     }
-    zoomScale = newScale;
+    zoomTo(newScale, rel.x, rel.y);
   }
 
   // Touch gesture handlers
@@ -458,7 +604,7 @@
       const dy = e.touches[0].clientY - e.touches[1].clientY;
       const currentDistance = Math.sqrt(dx * dx + dy * dy);
       const factor = currentDistance / initialPinchDistance;
-      zoomScale = clamp(initialScale * factor, 1.0, 5.0);
+      zoomScale = clamp(initialScale * factor, 1.0, maxZoom);
     }
   }
 
@@ -532,7 +678,10 @@
     if (selectedImage) {
       imageLoaded = false;
       imageError = false;
-      resetAll();
+      activeFilter = 'none';
+      if (!untrack(() => zoomLocked)) {
+        resetZoom();
+      }
       preloadAdjacentImages();
       resetUITimer();
     }
@@ -673,8 +822,14 @@
   });
 
   $effect(() => {
-    // Automatically runs when zoomScale, containerWidth, or containerHeight changes
-    if (zoomScale || containerWidth || containerHeight) {
+    // Re-clamp when zoom, viewport box, or the loaded image dimensions change.
+    const scale = zoomScale;
+    const boxW = containerWidth;
+    const boxH = containerHeight;
+    const loaded = imageLoaded;
+    const naturalW = imageWidth;
+    const naturalH = imageHeight;
+    if (scale && boxW && boxH && loaded && naturalW > 0 && naturalH > 0) {
       clampOffsets();
       showUI = true;
     }
@@ -736,6 +891,7 @@
     >
       <!-- Image container -->
       <div
+        bind:this={containerEl}
         bind:clientWidth={containerWidth}
         bind:clientHeight={containerHeight}
         onwheel={handleWheel}
@@ -997,9 +1153,16 @@
         onPrevious={showPrevious}
         onNext={showNext}
         {zoomScale}
+        {zoomDisplayLabel}
+        {isOneToOne}
+        {isFitted}
         onZoomIn={zoomIn}
         onZoomOut={zoomOut}
         onResetZoom={resetZoom}
+        onToggleZoomOneToOne={toggleZoomOneToOne}
+        {zoomLocked}
+        onToggleZoomLock={toggleZoomLock}
+        {maxZoom}
         {activeFilter}
         onFilterChange={(f) => (activeFilter = f)}
         onResetAll={resetAll}

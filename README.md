@@ -51,6 +51,10 @@ Add `lixa-gallery` to your `flake.nix`:
 
 Pre-built binaries are provided via [Cachix](https://app.cachix.org/cache/lixa-gallery).
 
+## Privacy
+
+Lixa Gallery makes zero network calls by default: no accounts, no cloud photo uploads, and no tracking without explicit opt-in. Everything (database, thumbnail cache, capped local logs) stays on your device. See [PRIVACY.md](PRIVACY.md) for the full privacy contract, including planned opt-in features that are not yet enabled.
+
 ## Keyboard shortcuts
 
 Press `?` for the shortcuts that apply to the view you are in. Settings shows the same list. Both are rendered from [`src/lib/shortcuts.ts`](src/lib/shortcuts.ts).
