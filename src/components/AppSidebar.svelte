@@ -2,7 +2,7 @@
   import { page } from '$app/state';
   import * as Sidebar from '$lib/components/ui/sidebar';
   import GithubIcon from '@lucide/svelte/icons/github';
-  import HeartIcon from '@lucide/svelte/icons/heart';
+  import FlagIcon from '@lucide/svelte/icons/flag';
   import LayoutGridIcon from '@lucide/svelte/icons/layout-grid';
   import FolderIcon from '@lucide/svelte/icons/folder';
   import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
@@ -18,6 +18,7 @@
   import { loadPath } from './common/ImageOperations';
   import { goto } from '$app/navigation';
   import FolderExplorer from './FolderExplorer.svelte';
+  import { folderDisplayName } from '../lib/pathMatch';
   import { probe } from '$lib/debugProbe';
 
   let isRecentOpen = $state(true);
@@ -32,9 +33,9 @@
 
   const cullingItems = [
     {
-      title: 'Favourites',
-      url: '/favourites',
-      icon: HeartIcon,
+      title: 'Picks',
+      url: '/picks',
+      icon: FlagIcon,
     },
   ];
 
@@ -161,7 +162,7 @@
                         class={`flex w-full items-center gap-2 rounded-md px-3 py-1.5 text-left text-sm transition-colors ${$currentFolder === path ? 'bg-primary/10 font-medium text-primary' : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground'}`}
                         title={path}
                       >
-                        <span class="truncate">{path.split('/').pop()}</span>
+                        <span class="truncate">{folderDisplayName(path)}</span>
                       </button>
                     </Sidebar.MenuSubItem>
                   {/each}
@@ -199,10 +200,9 @@
                         : 'text-muted-foreground/70'}
                     />
                     <span class="text-sm">{item.title}</span>
-                    {#if item.title === 'Favourites'}
-                      {@const onFavouritesPage =
-                        page.url.pathname === '/favourites'}
-                      {@const badgeCount = onFavouritesPage
+                    {#if item.title === 'Picks'}
+                      {@const onPicksPage = page.url.pathname === '/picks'}
+                      {@const badgeCount = onPicksPage
                         ? $favorites.size
                         : $currentFolder
                           ? $currentFolderFavoritesCount
@@ -210,7 +210,7 @@
                       {#if badgeCount > 0}
                         <Sidebar.MenuBadge
                           class="ml-auto bg-primary text-[11px] font-medium text-primary-foreground"
-                          title={onFavouritesPage
+                          title={onPicksPage
                             ? `${badgeCount} picked`
                             : `${badgeCount} picked in this folder`}
                         >

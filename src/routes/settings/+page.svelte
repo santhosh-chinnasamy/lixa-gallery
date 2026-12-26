@@ -463,8 +463,8 @@
             <p class="text-xs leading-relaxed text-muted-foreground">
               Lixa Gallery operates 100% locally with zero network calls by
               default. Photos are never uploaded or synced to external servers.
-              All favorites and thumbnails are saved inside your operating
-              system's local application data directory.
+              All picks and thumbnails are saved inside your operating system's
+              local application data directory.
             </p>
             <p class="text-xs leading-relaxed text-muted-foreground">
               Read the full privacy contract in

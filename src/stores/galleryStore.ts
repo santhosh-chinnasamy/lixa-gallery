@@ -10,6 +10,7 @@ import {
   type CullFlag,
   type PhotoCullState,
 } from '../lib/cull';
+import { isPathInsideFolder } from '../lib/pathMatch';
 import type { FavouriteFolderGroup, PhotoMetadata } from '../types/photo';
 import { toasts } from './toastStore';
 
@@ -244,7 +245,7 @@ function createCullFlagStore() {
         }
         flags.set(next);
       } catch (error) {
-        const message = `Couldn't load favourites. ${errorText(error)}`;
+        const message = `Couldn't load picks. ${errorText(error)}`;
         reportError(message);
         toasts.show(message);
       }
@@ -262,7 +263,8 @@ function createCullFlagStore() {
       flags.update((map) => {
         const next = new Map(map);
         for (const [path, flag] of next) {
-          if (flag === 'picked' && path.startsWith(prefix)) next.delete(path);
+          if (flag === 'picked' && isPathInsideFolder(path, prefix))
+            next.delete(path);
         }
         return next;
       });
@@ -439,7 +441,7 @@ export const favorites = {
       favouritePhotos.set([]);
       favouriteFolderGroups.set([]);
     } catch (error) {
-      const message = `Couldn't clear favourites. ${errorText(error)}`;
+      const message = `Couldn't clear picks. ${errorText(error)}`;
       reportError(message);
       toasts.show(message);
     }
@@ -450,7 +452,7 @@ export const favorites = {
       cullFlags.dropPickedPrefix(prefix);
       await refreshFavourites();
     } catch (error) {
-      const message = `Couldn't clear favourites. ${errorText(error)}`;
+      const message = `Couldn't clear picks. ${errorText(error)}`;
       reportError(message);
       toasts.show(message);
     }
@@ -469,7 +471,7 @@ export const currentFolderFavoritesCount = derived(
     if (!$currentFolder) return 0;
     let count = 0;
     for (const path of $favorites) {
-      if (path.startsWith($currentFolder)) {
+      if (isPathInsideFolder(path, $currentFolder)) {
         count++;
       }
     }
@@ -494,7 +496,7 @@ export async function refreshFavourites() {
     });
     favouritePhotos.set(photosList);
   } catch (error) {
-    const message = `Couldn't refresh favourites. ${errorText(error)}`;
+    const message = `Couldn't refresh picks. ${errorText(error)}`;
     reportError(message);
     toasts.show(message);
   } finally {
@@ -537,7 +539,8 @@ function schedulePhotosRevision() {
 /** True while the Favourites page owns the lists that `mergePhotoUpdates` patches. */
 function favouritesPageIsOpen(): boolean {
   if (typeof location === 'undefined') return false;
-  return location.pathname.replace(/\/+$/, '') === '/favourites';
+  const pathname = location.pathname.replace(/\/+$/, '');
+  return pathname === '/picks' || pathname === '/favourites';
 }
 
 /**
