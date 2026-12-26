@@ -10,7 +10,7 @@
   import Play from '@lucide/svelte/icons/play';
   import { invoke } from '@tauri-apps/api/core';
   import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, tick } from 'svelte';
   import Gallery from '../../components/Gallery.svelte';
   import ImageCard from '../../components/ImageCard.svelte';
   import ImageModal from '../../components/ImageModal.svelte';
@@ -27,6 +27,7 @@
   import {
     favorites,
     currentFolder,
+    cullFlags,
     favouriteScope,
     favouritePhotos,
     favouriteFolderGroups,
@@ -35,7 +36,12 @@
     refreshFavourites,
   } from '../../stores/galleryStore';
   import type { ExportReport, PhotoMetadata } from '../../types/photo';
-  import { setShortcutLayer } from '$lib/shortcuts';
+  import {
+    isTextEntry,
+    setShortcutLayer,
+    shortcutHelpOpen,
+    shortcutMatches,
+  } from '$lib/shortcuts';
   import { probe, startProbeSession } from '$lib/debugProbe';
   import { get } from 'svelte/store';
 
@@ -83,7 +89,84 @@
   let exportTargetFolder = $state<string | null>(null);
   let collapsedFolders = $state<Set<string>>(new Set());
   let selectedModalImage = $state<PhotoMetadata | null>(null);
-  let modalPhotos = $state<PhotoMetadata[]>([]);
+  let modalGroupPath = $state<string | null>(null);
+  let activeGroupPhotoPath = $state<string | null>(null);
+  let lastModalIndex = 0;
+
+  // All Folders groups filtered against the picked set so unflagging (or
+  // rejecting) a photo removes it from the page immediately, without a
+  // refreshFavourites() reload.
+  const visibleFolderGroups = $derived.by(() =>
+    $favouriteFolderGroups
+      .map((group) => {
+        const photos = group.photos.filter((p) => $favorites.has(p.path));
+        return { ...group, photos, count: photos.length };
+      })
+      .filter((group) => group.photos.length > 0),
+  );
+
+  // Flattened photos of expanded groups, in display order: the list the
+  // All Folders keyboard navigation walks.
+  const visibleGroupPhotos = $derived.by(() => {
+    const entries: { photo: PhotoMetadata; folderPath: string }[] = [];
+    for (const group of visibleFolderGroups) {
+      if (collapsedFolders.has(group.folder_path)) continue;
+      for (const photo of group.photos) {
+        entries.push({ photo, folderPath: group.folder_path });
+      }
+    }
+    return entries;
+  });
+
+  const visibleGroupIndexByPath = $derived(
+    new Map(
+      visibleGroupPhotos.map((entry, index) => [entry.photo.path, index]),
+    ),
+  );
+
+  const effectiveActiveGroupPhotoPath = $derived.by(() => {
+    if (visibleGroupPhotos.length === 0) return null;
+    if (
+      activeGroupPhotoPath &&
+      visibleGroupPhotos.some(
+        (entry) => entry.photo.path === activeGroupPhotoPath,
+      )
+    ) {
+      return activeGroupPhotoPath;
+    }
+    return visibleGroupPhotos[0].photo.path;
+  });
+
+  // Reactive on purpose: unflagging inside the viewer must drop the photo
+  // from the modal list instead of leaving a stale snapshot behind.
+  const modalPhotos = $derived.by(() => {
+    if (!modalGroupPath) return [];
+    return (
+      visibleFolderGroups.find((group) => group.folder_path === modalGroupPath)
+        ?.photos ?? []
+    );
+  });
+
+  $effect(() => {
+    if (!selectedModalImage || !modalGroupPath) return;
+    const selectedPath = selectedModalImage.path;
+    const index = modalPhotos.findIndex((photo) => photo.path === selectedPath);
+    if (index >= 0) {
+      lastModalIndex = index;
+      return;
+    }
+    // The open photo left the favourites (unflagged/rejected in the viewer).
+    if (modalPhotos.length === 0) {
+      selectedModalImage = null;
+      modalGroupPath = null;
+      lastModalIndex = 0;
+      return;
+    }
+    selectedModalImage =
+      modalPhotos[
+        Math.min(Math.max(lastModalIndex, 0), modalPhotos.length - 1)
+      ] ?? null;
+  });
 
   function toggleFolderCollapse(folderPath: string) {
     const next = new Set(collapsedFolders);
@@ -92,12 +175,119 @@
     collapsedFolders = next;
   }
 
-  function handleImageClickInGroup(
-    photo: PhotoMetadata,
-    groupPhotos: PhotoMetadata[],
-  ) {
-    modalPhotos = groupPhotos;
+  function handleImageClickInGroup(photo: PhotoMetadata, folderPath: string) {
+    modalGroupPath = folderPath;
     selectedModalImage = photo;
+    activeGroupPhotoPath = photo.path;
+  }
+
+  async function focusActiveGroupPhoto(path: string) {
+    await tick();
+    const index = visibleGroupPhotos.findIndex(
+      (entry) => entry.photo.path === path,
+    );
+    if (index < 0) return;
+    document
+      .querySelector<HTMLElement>(`[data-gallery-index="${index}"]`)
+      ?.focus();
+  }
+
+  function selectVisibleGroupPhoto(index: number) {
+    const entry = visibleGroupPhotos[index];
+    if (!entry) return;
+    activeGroupPhotoPath = entry.photo.path;
+    void focusActiveGroupPhoto(entry.photo.path);
+  }
+
+  function moveActiveGroupPhoto(delta: number) {
+    if (visibleGroupPhotos.length === 0) {
+      activeGroupPhotoPath = null;
+      return;
+    }
+    const current = activeGroupPhotoPath
+      ? visibleGroupPhotos.findIndex(
+          (entry) => entry.photo.path === activeGroupPhotoPath,
+        )
+      : -1;
+    const next =
+      current < 0
+        ? 0
+        : Math.max(0, Math.min(visibleGroupPhotos.length - 1, current + delta));
+    selectVisibleGroupPhoto(next);
+  }
+
+  function handleAllFoldersKeydown(event: KeyboardEvent) {
+    if (isTextEntry(event.target)) return;
+    if (get(shortcutHelpOpen)) return;
+    if (selectedModalImage || isSlideshowOpen) return;
+    if (showExportModal) return;
+    if (showClearAllConfirmation || showClearFolderConfirmation) return;
+    // Current Folder is rendered by the embedded Gallery, which owns
+    // its keyboard handling.
+    if ($favouriteScope === 'current') return;
+
+    const entries = visibleGroupPhotos;
+    if (entries.length === 0) return;
+    const activeIndex = activeGroupPhotoPath
+      ? entries.findIndex((entry) => entry.photo.path === activeGroupPhotoPath)
+      : -1;
+    const effectiveIndex = activeIndex >= 0 ? activeIndex : 0;
+    const activeEntry = entries[effectiveIndex];
+    if (!activeEntry) return;
+    const path = activeEntry.photo.path;
+    // The photo after the active one, or the one before it at the end of
+    // the list: where focus lands once the active photo leaves the list.
+    const nextEntry =
+      entries[effectiveIndex + 1] ?? entries[effectiveIndex - 1] ?? null;
+
+    if (shortcutMatches(event, 'move-right')) {
+      event.preventDefault();
+      moveActiveGroupPhoto(1);
+    } else if (shortcutMatches(event, 'move-left')) {
+      event.preventDefault();
+      moveActiveGroupPhoto(-1);
+    } else if (shortcutMatches(event, 'home')) {
+      event.preventDefault();
+      selectVisibleGroupPhoto(0);
+    } else if (shortcutMatches(event, 'end')) {
+      event.preventDefault();
+      selectVisibleGroupPhoto(entries.length - 1);
+    } else if (shortcutMatches(event, 'open-viewer')) {
+      event.preventDefault();
+      modalGroupPath = activeEntry.folderPath;
+      selectedModalImage = activeEntry.photo;
+      activeGroupPhotoPath = path;
+    } else if (shortcutMatches(event, 'unflag')) {
+      event.preventDefault();
+      void cullFlags.apply(path, 'unflag');
+      activeGroupPhotoPath = nextEntry?.photo.path ?? null;
+      if (nextEntry) void focusActiveGroupPhoto(nextEntry.photo.path);
+    } else if (shortcutMatches(event, 'pick')) {
+      event.preventDefault();
+      // Picking a picked favourite toggles it off, so it leaves the list
+      // just like unflag/reject; land on the next remaining photo.
+      const wasPicked = cullFlags.flagOf(path) === 'picked';
+      void cullFlags.apply(path, 'pick');
+      if (wasPicked) {
+        activeGroupPhotoPath = nextEntry?.photo.path ?? null;
+        if (nextEntry) void focusActiveGroupPhoto(nextEntry.photo.path);
+      }
+    } else if (shortcutMatches(event, 'reject')) {
+      event.preventDefault();
+      void cullFlags.apply(path, 'reject');
+      activeGroupPhotoPath = nextEntry?.photo.path ?? null;
+      if (nextEntry) void focusActiveGroupPhoto(nextEntry.photo.path);
+    }
+  }
+
+  function handleVisibleGroupFocusIn(event: FocusEvent) {
+    const target = event.target;
+    if (!(target instanceof HTMLElement)) return;
+    const card = target.closest<HTMLElement>('[data-gallery-index]');
+    if (!card) return;
+    const index = Number(card.dataset.galleryIndex);
+    const entry = visibleGroupPhotos[index];
+    if (entry) activeGroupPhotoPath = entry.photo.path;
   }
 
   function handleQuickExportFolder(folderPath: string) {
@@ -143,14 +333,19 @@
     }
   });
 
-  // Current folder's photos
+  // Current folder's photos, filtered against the picked set so unflagging
+  // in the embedded Gallery removes the photo immediately.
   const currentFolderPhotos = $derived.by(() => {
     if (!$currentFolder) return [];
-    return $favouritePhotos.filter((p) => p.path.startsWith($currentFolder!));
+    return $favouritePhotos.filter(
+      (p) => p.path.startsWith($currentFolder!) && $favorites.has(p.path),
+    );
   });
 
-  const activeFavouritesList = $derived(
-    $favouriteScope === 'current' ? currentFolderPhotos : $favouritePhotos,
+  const activeFavouritesList = $derived.by(() =>
+    $favouriteScope === 'current'
+      ? currentFolderPhotos
+      : visibleFolderGroups.flatMap((group) => group.photos),
   );
 
   const keyboardActions = {
@@ -237,6 +432,8 @@
 </script>
 
 <KeyboardShortcuts actions={keyboardActions} />
+
+<svelte:window onkeydown={handleAllFoldersKeydown} />
 
 <div class="flex h-full flex-col overflow-hidden bg-background">
   {#if $favorites.size === 0 && !$isLoadingFavourites}
@@ -421,9 +618,12 @@
         {/if}
       {:else}
         <!-- Match main: accordion + CSS grid ImageCards. No loading gate. -->
-        <div class="custom-scrollbar h-full min-h-0 overflow-y-auto p-4 lg:p-6">
+        <div
+          class="custom-scrollbar h-full min-h-0 overflow-y-auto p-4 lg:p-6"
+          onfocusin={handleVisibleGroupFocusIn}
+        >
           <div class="space-y-6">
-            {#each $favouriteFolderGroups as group (group.folder_path)}
+            {#each visibleFolderGroups as group (group.folder_path)}
               {@const isCollapsed = collapsedFolders.has(group.folder_path)}
               <div
                 class="shadow-xs backdrop-blur-xs rounded-xl border bg-card/60 transition-all"
@@ -484,8 +684,16 @@
                       {#each group.photos as photo (photo.path)}
                         <ImageCard
                           {photo}
+                          isActive={photo.path ===
+                            effectiveActiveGroupPhotoPath}
+                          tabindex={photo.path === effectiveActiveGroupPhotoPath
+                            ? 0
+                            : -1}
+                          galleryIndex={visibleGroupIndexByPath.get(
+                            photo.path,
+                          ) ?? 0}
                           handleImageClick={(p) =>
-                            handleImageClickInGroup(p, group.photos)}
+                            handleImageClickInGroup(p, group.folder_path)}
                         />
                       {/each}
                     </div>
@@ -503,7 +711,10 @@
 <ImageModal
   bind:selectedImage={selectedModalImage}
   photos={modalPhotos}
-  onClose={() => (selectedModalImage = null)}
+  onClose={() => {
+    selectedModalImage = null;
+    modalGroupPath = null;
+  }}
 />
 
 <!-- Slideshow Modal -->
@@ -516,7 +727,7 @@
 <!-- Export Modal -->
 <ExportModal
   bind:open={showExportModal}
-  folderGroups={$favouriteFolderGroups}
+  folderGroups={visibleFolderGroups}
   currentFolderPath={exportTargetFolder ||
     ($favouriteScope === 'current' ? $currentFolder : null)}
   onExport={handleExport}

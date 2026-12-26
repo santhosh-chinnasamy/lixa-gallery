@@ -4,6 +4,7 @@ import { errorText, favouriteToggleError } from '$lib/errorText';
 import { patchByPath, rebuildPathIndex } from '$lib/photoListPatch';
 import { reportError } from '$lib/logger';
 import {
+  createKeyedQueue,
   flagAfterAction,
   type CullAction,
   type CullFlag,
@@ -181,7 +182,9 @@ type StoredFlag = Exclude<CullFlag, 'unflagged'>;
 
 function createCullFlagStore() {
   const flags = writable<Map<string, StoredFlag>>(new Map());
-  const pending = new Set<string>();
+  const queue = createKeyedQueue();
+  const latestSequence = new Map<string, number>();
+  let nextSequence = 0;
 
   function current(): Map<string, StoredFlag> {
     return get(flags);
@@ -203,22 +206,32 @@ function createCullFlagStore() {
   return {
     subscribe: flags.subscribe,
     flagOf,
-    apply: async (path: string, action: CullAction) => {
-      if (pending.has(path)) return;
-      pending.add(path);
+    apply: (
+      path: string,
+      action: CullAction,
+      options?: { toggle?: boolean },
+    ) => {
       const previous = flagOf(path);
-      const next = flagAfterAction(previous, action);
+      const next = flagAfterAction(previous, action, options);
+      const sequence = ++nextSequence;
+      latestSequence.set(path, sequence);
       writeLocal(path, next);
-      try {
-        await invoke('set_cull_flag', { path, flag: next });
-      } catch (error) {
-        writeLocal(path, previous);
-        const message = favouriteToggleError(error);
-        reportError(message);
-        toasts.show(message);
-      } finally {
-        pending.delete(path);
-      }
+      return queue.enqueue(path, async () => {
+        try {
+          await invoke('set_cull_flag', { path, flag: next });
+        } catch (error) {
+          const message = favouriteToggleError(error);
+          reportError(message);
+          toasts.show(message);
+          if (latestSequence.get(path) === sequence) {
+            writeLocal(path, previous);
+          }
+        } finally {
+          if (latestSequence.get(path) === sequence) {
+            latestSequence.delete(path);
+          }
+        }
+      });
     },
     initialize: async () => {
       try {
