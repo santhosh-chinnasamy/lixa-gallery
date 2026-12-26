@@ -45,6 +45,7 @@
   import { probe, startProbeSession } from '$lib/debugProbe';
   import { folderDisplayName, isPathInsideFolder } from '../../lib/pathMatch';
   import { get } from 'svelte/store';
+  import { t } from '$lib/i18n';
 
   let exportStatus = $state('');
   let isExporting = $state(false);
@@ -74,7 +75,7 @@
 
   async function requestStopExport() {
     stopRequested = true;
-    exportStatus = 'Stopping after the current file...';
+    exportStatus = t('picks.stoppingAfterCurrentFile');
     try {
       await invoke('cancel_export');
     } catch (error) {
@@ -377,14 +378,17 @@
     stopRequested = false;
     try {
       isExporting = true;
-      exportStatus = 'Preparing export...';
+      exportStatus = t('picks.preparingExport');
       // Cleared before the folder dialog so Cancel during that dialog is not
       // wiped when the export command starts, and a previous run cannot stick.
       await invoke('begin_export');
       const totalExporting = paths ? paths.length : $favorites.size;
       unlistenExport = await listen('export-progress', (event) => {
         if (stopRequested) return;
-        exportStatus = `Exporting ${event.payload} / ${totalExporting} files...`;
+        exportStatus = t('picks.exportingProgress', {
+          current: String(event.payload),
+          total: totalExporting,
+        });
       });
 
       const exported = await exportFavorites(
@@ -448,13 +452,14 @@
         <FlagIcon size={40} strokeWidth={1.5} />
       </div>
       <h2 class="text-2xl font-bold tracking-tight text-foreground">
-        No Picks Yet
+        {t('picks.noPicksYet')}
       </h2>
       <p class="mt-2 max-w-xs leading-relaxed text-muted-foreground">
-        Browse your library and mark your best shots with a flag to see them
-        here.
+        {t('picks.noPicksYetBody')}
       </p>
-      <Button href="/" variant="outline" class="mt-8">Back to Library</Button>
+      <Button href="/" variant="outline" class="mt-8"
+        >{t('picks.backToLibrary')}</Button
+      >
     </div>
   {:else}
     <!-- Slim outcome toolbar -->
@@ -467,7 +472,7 @@
           <div
             class="flex items-center rounded-md border bg-muted/40 p-0.5"
             role="group"
-            aria-label="Picks scope"
+            aria-label={t('picks.scopeLabel')}
           >
             <button
               type="button"
@@ -483,7 +488,7 @@
               }}
             >
               <FolderIcon size={14} />
-              <span>Current folder</span>
+              <span>{t('picks.currentFolder')}</span>
               <span class="tabular-nums text-muted-foreground">
                 {$currentFolderFavoritesCount}
               </span>
@@ -503,7 +508,7 @@
               }}
             >
               <LayersIcon size={14} />
-              <span>All folders</span>
+              <span>{t('picks.allFolders')}</span>
               <span class="tabular-nums text-muted-foreground">
                 {$favorites.size}
               </span>
@@ -511,7 +516,7 @@
           </div>
         {:else}
           <span class="truncate text-sm tabular-nums text-foreground">
-            {$favorites.size} picked across all folders
+            {t('picks.pickedAcrossAllFolders', { count: $favorites.size })}
           </span>
         {/if}
       </div>
@@ -524,7 +529,7 @@
             onclick={() => (showClearFolderConfirmation = true)}
             class="h-7 text-xs"
           >
-            Clear Current Selection
+            {t('picks.clearCurrentSelection')}
           </Button>
         {:else if $favouriteScope === 'all' && $favorites.size > 0}
           <Button
@@ -533,7 +538,7 @@
             onclick={() => (showClearAllConfirmation = true)}
             class="h-7 text-xs"
           >
-            Clear All
+            {t('picks.clearAll')}
           </Button>
         {/if}
 
@@ -543,10 +548,10 @@
             size="sm"
             onclick={() => (isSlideshowOpen = true)}
             class="h-7 gap-1.5 text-xs font-medium transition-colors hover:border-primary/50 hover:text-primary"
-            title="Start Slideshow of Picks"
+            title={t('picks.startSlideshowOfPicksTitle')}
           >
             <Play size={13} class="fill-current text-primary" />
-            <span>Slideshow</span>
+            <span>{t('picks.slideshow')}</span>
           </Button>
         {/if}
 
@@ -560,7 +565,7 @@
           class="h-7 gap-1.5 text-xs font-medium"
         >
           <DownloadIcon size={14} />
-          <span>Export picks</span>
+          <span>{t('picks.exportPicks')}</span>
         </Button>
       </div>
     </div>
@@ -579,17 +584,17 @@
               <FolderIcon size={28} />
             </div>
             <h3 class="text-lg font-semibold text-foreground">
-              No Picks in This Folder
+              {t('picks.noPicksInThisFolder')}
             </h3>
             <p class="mt-1 max-w-sm text-xs text-muted-foreground">
-              You haven't picked any photos in <code
-                class="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px]"
+              {t('picks.noPicksInThisFolderPrefix')}
+              <code class="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px]"
                 >{folderDisplayName($currentFolder)}</code
               >.
             </p>
             <div class="mt-6 flex items-center gap-3">
               <Button href="/" variant="outline" size="sm">
-                Browse Folder
+                {t('picks.browseFolder')}
               </Button>
               {#if $favorites.size > 0}
                 <Button
@@ -600,7 +605,7 @@
                     refreshFavourites();
                   }}
                 >
-                  View All Folders ({$favorites.size})
+                  {t('picks.viewAllFolders', { count: $favorites.size })}
                 </Button>
               {/if}
             </div>
@@ -630,6 +635,7 @@
                   <button
                     type="button"
                     class="flex min-w-0 items-center gap-2.5 text-left transition-opacity hover:opacity-80"
+                    aria-expanded={!isCollapsed}
                     onclick={() => toggleFolderCollapse(group.folder_path)}
                   >
                     {#if isCollapsed}
@@ -666,10 +672,13 @@
                     variant="ghost"
                     size="sm"
                     class="h-7 gap-1 text-xs text-muted-foreground hover:text-foreground"
+                    aria-label={t('picks.exportFolder')}
                     onclick={() => handleQuickExportFolder(group.folder_path)}
                   >
                     <DownloadIcon size={12} />
-                    <span class="hidden sm:inline">Export Folder</span>
+                    <span class="hidden sm:inline"
+                      >{t('picks.exportFolder')}</span
+                    >
                   </Button>
                 </div>
                 {#if !isCollapsed}
@@ -749,10 +758,14 @@
 <!-- Confirmation for Clear Current Folder -->
 <ConfirmationModal
   bind:open={showClearFolderConfirmation}
-  title="Clear Current Folder Picks"
-  description={`Are you sure you want to remove all picks from ${$currentFolder ? folderDisplayName($currentFolder) : 'this folder'}?`}
-  confirmText="Clear Folder"
-  cancelText="Cancel"
+  title={t('picks.clearCurrentFolderTitle')}
+  description={t('picks.clearCurrentFolderDescription', {
+    folder: $currentFolder
+      ? folderDisplayName($currentFolder)
+      : t('picks.thisFolder'),
+  })}
+  confirmText={t('picks.clearFolder')}
+  cancelText={t('common.cancel')}
   variant="destructive"
   icon={TrashIcon}
   onConfirm={handleClearCurrentFolder}
@@ -762,10 +775,10 @@
 <!-- Confirmation for Clear All -->
 <ConfirmationModal
   bind:open={showClearAllConfirmation}
-  title="Clear All Picks"
-  description="Are you sure you want to clear all picks across all folders? This action cannot be undone."
-  confirmText="Clear All"
-  cancelText="Cancel"
+  title={t('picks.clearAllTitle')}
+  description={t('picks.clearAllDescription')}
+  confirmText={t('picks.clearAll')}
+  cancelText={t('common.cancel')}
   variant="destructive"
   icon={TrashIcon}
   onConfirm={handleClearAllFavorites}

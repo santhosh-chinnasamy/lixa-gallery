@@ -19,12 +19,13 @@
   import FolderExplorer from './FolderExplorer.svelte';
   import { folderDisplayName } from '../lib/pathMatch';
   import { probe } from '$lib/debugProbe';
+  import { t, tp } from '$lib/i18n';
 
   let isRecentOpen = $state(true);
 
   const libraryItems = [
     {
-      title: 'All Photos',
+      title: t('nav.allPhotos'),
       url: '/',
       icon: LayoutGridIcon,
     },
@@ -32,7 +33,7 @@
 
   const cullingItems = [
     {
-      title: 'Picks',
+      title: t('nav.picks'),
       url: '/picks',
       icon: FlagIcon,
     },
@@ -83,23 +84,23 @@
     <button
       onclick={handleHomeClick}
       class="flex min-w-0 items-center gap-2 rounded-md px-1 py-1 transition-opacity hover:opacity-80 group-data-[collapsible=icon]:hidden"
-      title="Go to Home"
+      title={t('nav.goToHome')}
     >
       <span class="truncate text-base font-semibold tracking-tight"
-        >Lixa Gallery</span
+        >{t('nav.appName')}</span
       >
     </button>
     <button
       onclick={handleHomeClick}
       class="hidden rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent group-data-[collapsible=icon]:block"
-      title="Home"
-      aria-label="Home"
+      title={t('nav.home')}
+      aria-label={t('nav.home')}
     >
       <HouseIcon size={18} />
     </button>
     <Sidebar.Trigger
-      title="Toggle sidebar"
-      aria-label="Toggle sidebar"
+      title={t('nav.toggleSidebar')}
+      aria-label={t('nav.toggleSidebar')}
       class="shrink-0"
     />
   </Sidebar.Header>
@@ -107,8 +108,8 @@
   <Sidebar.Content>
     <Sidebar.Group>
       <Sidebar.GroupLabel
-        class="px-4 text-xs font-semibold uppercase tracking-wider text-muted-foreground/70 group-data-[collapsible=icon]:hidden"
-        >Library</Sidebar.GroupLabel
+        class="px-4 text-xs font-semibold uppercase tracking-wider text-muted-foreground group-data-[collapsible=icon]:hidden"
+        >{t('nav.library')}</Sidebar.GroupLabel
       >
       <Sidebar.GroupContent>
         <Sidebar.Menu>
@@ -129,7 +130,7 @@
                       size={20}
                       class={isActive(item.url)
                         ? 'text-primary'
-                        : 'text-muted-foreground/70'}
+                        : 'text-muted-foreground'}
                     />
                     <span class="text-sm group-data-[collapsible=icon]:hidden"
                       >{item.title}</span
@@ -144,11 +145,12 @@
           <Sidebar.MenuItem class="group-data-[collapsible=icon]:hidden">
             <Sidebar.MenuButton
               onclick={toggleRecent}
+              aria-expanded={isRecentOpen}
               class="w-full justify-between gap-3 px-4 py-2 text-muted-foreground hover:bg-accent hover:text-accent-foreground"
             >
               <div class="flex items-center gap-3">
-                <FolderIcon size={20} class="text-muted-foreground/70" />
-                <span class="text-sm">Recent Folders</span>
+                <FolderIcon size={20} class="text-muted-foreground" />
+                <span class="text-sm">{t('nav.recentFolders')}</span>
               </div>
               <ChevronRightIcon
                 size={16}
@@ -160,9 +162,9 @@
               <Sidebar.MenuSub>
                 {#if $recentFolders.length === 0}
                   <Sidebar.MenuSubItem
-                    class="px-9 py-1 text-xs italic text-muted-foreground/50"
+                    class="px-9 py-1 text-xs italic text-muted-foreground"
                   >
-                    No recent folders
+                    {t('nav.noRecentFolders')}
                   </Sidebar.MenuSubItem>
                 {:else}
                   {#each $recentFolders as path}
@@ -186,8 +188,8 @@
 
     <Sidebar.Group class="mt-4">
       <Sidebar.GroupLabel
-        class="px-4 text-xs font-semibold uppercase tracking-wider text-muted-foreground/70 group-data-[collapsible=icon]:hidden"
-        >Culling</Sidebar.GroupLabel
+        class="px-4 text-xs font-semibold uppercase tracking-wider text-muted-foreground group-data-[collapsible=icon]:hidden"
+        >{t('nav.culling')}</Sidebar.GroupLabel
       >
       <Sidebar.GroupContent>
         <Sidebar.Menu>
@@ -208,7 +210,7 @@
                       size={20}
                       class={isActive(item.url)
                         ? 'text-primary'
-                        : 'text-muted-foreground/70'}
+                        : 'text-muted-foreground'}
                     />
                     <span class="text-sm group-data-[collapsible=icon]:hidden"
                       >{item.title}</span
@@ -224,16 +226,24 @@
                         <Sidebar.MenuBadge
                           class="ml-auto bg-primary text-[11px] font-medium text-primary-foreground"
                           title={onPicksPage
-                            ? `${badgeCount} picked`
-                            : `${badgeCount} picked in this folder`}
+                            ? tp(
+                                badgeCount,
+                                'pickedCount.one',
+                                'pickedCount.other',
+                              )
+                            : t('nav.pickedInFolder', { count: badgeCount })}
                         >
                           {badgeCount}
                         </Sidebar.MenuBadge>
                         <span
                           class="absolute right-1 top-1 hidden h-1.5 w-1.5 rounded-full bg-primary group-data-[collapsible=icon]:block"
                           title={onPicksPage
-                            ? `${badgeCount} picked`
-                            : `${badgeCount} picked in this folder`}
+                            ? tp(
+                                badgeCount,
+                                'pickedCount.one',
+                                'pickedCount.other',
+                              )
+                            : t('nav.pickedInFolder', { count: badgeCount })}
                         ></span>
                       {/if}
                     {/if}
@@ -251,8 +261,8 @@
         class="mt-4 flex min-h-0 flex-1 flex-col overflow-hidden group-data-[collapsible=icon]:hidden"
       >
         <Sidebar.GroupLabel
-          class="px-4 text-xs font-semibold uppercase tracking-wider text-muted-foreground/70 group-data-[collapsible=icon]:hidden"
-          >Workspace</Sidebar.GroupLabel
+          class="px-4 text-xs font-semibold uppercase tracking-wider text-muted-foreground group-data-[collapsible=icon]:hidden"
+          >{t('nav.workspace')}</Sidebar.GroupLabel
         >
         <Sidebar.GroupContent class="flex-1 overflow-hidden">
           <FolderExplorer inSidebar={true} />
@@ -274,17 +284,17 @@
               href="/settings"
               {...props}
               class="flex w-full items-center gap-3 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:gap-0"
-              title="Settings"
+              title={t('nav.settings')}
               onclick={() => handleNavClick('/settings')}
             >
               <SettingsIcon
                 size={20}
                 class={isActive('/settings')
                   ? 'text-primary'
-                  : 'text-muted-foreground/70'}
+                  : 'text-muted-foreground'}
               />
               <span class="text-sm group-data-[collapsible=icon]:hidden"
-                >Settings</span
+                >{t('nav.settings')}</span
               >
             </a>
           {/snippet}

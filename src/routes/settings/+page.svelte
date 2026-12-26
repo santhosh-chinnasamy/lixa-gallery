@@ -34,6 +34,7 @@
   import MonitorIcon from '@lucide/svelte/icons/monitor';
   import GithubIcon from '@lucide/svelte/icons/github';
   import pkg from '../../../package.json';
+  import { t } from '$lib/i18n';
 
   type SettingsSection =
     | 'appearance'
@@ -49,27 +50,27 @@
   }[] = [
     {
       id: 'appearance',
-      label: 'Appearance',
+      label: t('settings.sectionAppearance'),
       icon: SunIcon,
     },
     {
       id: 'culling',
-      label: 'Culling',
+      label: t('settings.sectionCulling'),
       icon: SlidersHorizontalIcon,
     },
     {
       id: 'loading',
-      label: 'Loading',
+      label: t('settings.sectionLoading'),
       icon: ZapIcon,
     },
     {
       id: 'shortcuts',
-      label: 'Shortcuts',
+      label: t('settings.sectionShortcuts'),
       icon: KeyboardIcon,
     },
     {
       id: 'about',
-      label: 'About',
+      label: t('settings.sectionAbout'),
       icon: InfoIcon,
     },
   ];
@@ -176,13 +177,13 @@
   <!-- Desktop left rail -->
   <aside
     class="flex w-44 shrink-0 flex-col border-r bg-sidebar p-2 lg:w-48"
-    aria-label="Settings sections"
+    aria-label={t('settings.sectionsLabel')}
   >
     <div class="px-3 py-2">
       <h1
         class="text-base font-semibold tracking-tight text-sidebar-foreground"
       >
-        Settings
+        {t('settings.title')}
       </h1>
     </div>
     <nav class="mt-1 flex flex-col gap-0.5">
@@ -214,7 +215,7 @@
               id="settings-appearance-title"
               class="text-lg font-semibold tracking-tight text-foreground"
             >
-              Appearance
+              {t('settings.sectionAppearance')}
             </h2>
             <p class="mt-1 text-sm text-muted-foreground">
               The interface starts by following the operating system. A manual
@@ -244,7 +245,7 @@
                   {#if $themePreference === option.value}
                     <span
                       class="rounded-full bg-primary/20 px-2 py-0.5 text-xs font-medium text-primary"
-                      >Active</span
+                      >{t('common.active')}</span
                     >
                   {/if}
                 </div>
@@ -269,7 +270,7 @@
               id="settings-culling-title"
               class="text-lg font-semibold tracking-tight text-foreground"
             >
-              Culling
+              {t('settings.sectionCulling')}
             </h2>
             <p class="mt-1 text-sm text-muted-foreground">
               After you pick, reject, or unflag from the keyboard, move to the
@@ -310,7 +311,7 @@
               id="settings-loading-title"
               class="text-lg font-semibold tracking-tight text-foreground"
             >
-              Scanning &amp; Indexing Performance
+              {t('settings.loadingHeading')}
             </h2>
             <p class="mt-1 text-sm text-muted-foreground">
               Controls how photos and thumbnail previews are indexed when
@@ -336,7 +337,7 @@
                 {#if $loadingMode === 'lazy'}
                   <span
                     class="rounded-full bg-primary/20 px-2 py-0.5 text-xs font-medium text-primary"
-                    >Active</span
+                    >{t('common.active')}</span
                   >
                 {/if}
               </div>
@@ -363,7 +364,7 @@
                 {#if $loadingMode === 'sync'}
                   <span
                     class="rounded-full bg-primary/20 px-2 py-0.5 text-xs font-medium text-primary"
-                    >Active</span
+                    >{t('common.active')}</span
                   >
                 {/if}
               </div>
@@ -381,7 +382,7 @@
               id="settings-shortcuts-title"
               class="text-lg font-semibold tracking-tight text-foreground"
             >
-              Keyboard Shortcuts
+              {t('settings.shortcutsHeading')}
             </h2>
             <p class="mt-1 text-sm text-muted-foreground">
               The same keys as the ? overlay, grouped by context.
@@ -449,7 +450,7 @@
               id="settings-about-title"
               class="text-lg font-semibold tracking-tight text-foreground"
             >
-              About
+              {t('settings.sectionAbout')}
             </h2>
             <p class="mt-1 text-sm text-muted-foreground">
               Lixa Gallery is a local desktop app for culling shoots. Photos,

@@ -16,6 +16,7 @@
   import Check from '@lucide/svelte/icons/check';
   import Layers from '@lucide/svelte/icons/layers';
   import type { FavouriteFolderGroup } from '../../types/photo';
+  import { t, tp } from '$lib/i18n';
 
   let {
     open = $bindable(false),
@@ -113,7 +114,7 @@
     <DialogHeader>
       <DialogTitle class="flex items-center gap-2">
         <Download class="h-5 w-5 text-primary" />
-        Export picks
+        {t('export.title')}
       </DialogTitle>
     </DialogHeader>
 
@@ -131,7 +132,7 @@
           <Label
             class="text-xs font-semibold uppercase tracking-wider text-muted-foreground"
           >
-            Export Source
+            {t('export.sourceLabel')}
           </Label>
           <div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
             {#if currentGroup}
@@ -143,14 +144,13 @@
                     : 'bg-card text-muted-foreground hover:bg-accent'
                 }`}
                 onclick={() => (exportScope = 'current')}
+                aria-pressed={exportScope === 'current'}
               >
                 <span class="truncate font-semibold text-foreground"
-                  >Current Folder</span
+                  >{t('export.scopeCurrent')}</span
                 >
                 <span class="mt-1 text-[11px] opacity-80">
-                  {currentGroup.count} photo{currentGroup.count === 1
-                    ? ''
-                    : 's'}
+                  {tp(currentGroup.count, 'photo.one', 'photo.other')}
                 </span>
               </button>
             {/if}
@@ -163,13 +163,20 @@
                   : 'bg-card text-muted-foreground hover:bg-accent'
               } ${!currentGroup ? 'sm:col-span-2' : ''}`}
               onclick={() => (exportScope = 'all')}
+              aria-pressed={exportScope === 'all'}
             >
-              <span class="font-semibold text-foreground">All Folders</span>
+              <span class="font-semibold text-foreground"
+                >{t('export.scopeAll')}</span
+              >
               <span class="mt-1 text-[11px] opacity-80">
-                {totalPhotoCount} photo{totalPhotoCount === 1 ? '' : 's'} across
-                {folderGroups.length} folder{folderGroups.length === 1
-                  ? ''
-                  : 's'}
+                {t('export.allFoldersSummary', {
+                  photos: tp(totalPhotoCount, 'photo.one', 'photo.other'),
+                  folders: tp(
+                    folderGroups.length,
+                    'folder.one',
+                    'folder.other',
+                  ),
+                })}
               </span>
             </button>
 
@@ -181,10 +188,16 @@
                   : 'bg-card text-muted-foreground hover:bg-accent'
               }`}
               onclick={() => (exportScope = 'custom')}
+              aria-pressed={exportScope === 'custom'}
             >
-              <span class="font-semibold text-foreground">Select Folders</span>
+              <span class="font-semibold text-foreground"
+                >{t('export.scopeSelectFolders')}</span
+              >
               <span class="mt-1 text-[11px] opacity-80">
-                {selectedFolderPaths.size} of {folderGroups.length} selected
+                {t('export.selectedSummary', {
+                  selected: selectedFolderPaths.size,
+                  total: folderGroups.length,
+                })}
               </span>
             </button>
           </div>
@@ -200,6 +213,7 @@
               <button
                 type="button"
                 class="flex w-full items-center justify-between rounded px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-muted"
+                aria-pressed={isSelected}
                 onclick={() => toggleFolder(group.folder_path)}
               >
                 <div class="flex min-w-0 items-center gap-2">
@@ -233,14 +247,15 @@
           <div class="flex items-center justify-between gap-3">
             <div class="space-y-0.5">
               <Label class="text-xs font-medium text-foreground">
-                Preserve Folder Structure
+                {t('export.preserveFolderStructure')}
               </Label>
               <p class="text-[11px] text-muted-foreground">
-                Creates subfolders in destination to prevent filename conflicts
+                {t('export.preserveFolderStructureHelp')}
               </p>
             </div>
             <Switch
               checked={preserveFolderStructure}
+              aria-label={t('export.preserveFolderStructure')}
               onCheckedChange={(v) => (preserveFolderStructure = v)}
             />
           </div>
@@ -248,11 +263,16 @@
 
         <!-- Summary & Action Buttons -->
         <div class="pt-2 text-xs font-medium text-foreground">
-          Ready to export <span
+          {t('export.readyToExport')}
+          <span
             class="rounded bg-primary/10 px-1.5 py-0.5 font-bold text-primary"
             >{selectedPhotos.length}</span
           >
-          photo{selectedPhotos.length === 1 ? '' : 's'}:
+          {tp(
+            selectedPhotos.length,
+            'export.photoSuffix.one',
+            'export.photoSuffix.other',
+          )}:
         </div>
 
         <div class="grid gap-2.5">
@@ -264,11 +284,10 @@
           >
             <div class="flex items-center gap-2 font-semibold">
               <Copy class="h-4 w-4 text-primary" />
-              Copy to Folder
+              {t('export.copyToFolder')}
             </div>
             <p class="text-xs font-normal text-muted-foreground">
-              Keeps original files safe. Creates copies in your chosen export
-              folder.
+              {t('export.copyToFolderHelp')}
             </p>
           </Button>
 
@@ -280,10 +299,10 @@
           >
             <div class="flex items-center gap-2 font-semibold">
               <FolderOutput class="h-4 w-4 text-destructive" />
-              Move to Folder
+              {t('export.moveToFolder')}
             </div>
             <p class="text-xs font-normal text-muted-foreground">
-              Physically relocates files to the export folder.
+              {t('export.moveToFolderHelp')}
             </p>
           </Button>
         </div>
@@ -295,7 +314,7 @@
         variant="ghost"
         onclick={() => (isExporting ? onStop() : onCancel())}
       >
-        {isExporting ? 'Stop after current file' : 'Cancel'}
+        {isExporting ? t('export.stopAfterCurrentFile') : t('export.cancel')}
       </Button>
     </DialogFooter>
   </DialogContent>

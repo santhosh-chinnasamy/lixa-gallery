@@ -24,6 +24,7 @@
   } from '../stores/galleryStore';
   import { loadPhotos } from './common/ImageOperations';
   import Play from '@lucide/svelte/icons/play';
+  import { t, tp } from '$lib/i18n';
 
   let {
     onStartSlideshow,
@@ -38,16 +39,16 @@
   } = $props();
 
   const filterOptions: { value: CullFilter; label: string }[] = [
-    { value: 'all', label: 'All' },
-    { value: 'picked', label: 'Picked' },
-    { value: 'rejected', label: 'Rejected' },
-    { value: 'unflagged', label: 'Unflagged' },
+    { value: 'all', label: t('toolbar.filterAll') },
+    { value: 'picked', label: t('toolbar.filterPicked') },
+    { value: 'rejected', label: t('toolbar.filterRejected') },
+    { value: 'unflagged', label: t('toolbar.filterUnflagged') },
   ];
 
   const sortOptions: { value: SortOption; label: string }[] = [
-    { value: 'name', label: 'Name' },
-    { value: 'date', label: 'Date Taken' },
-    { value: 'size', label: 'File Size' },
+    { value: 'name', label: t('toolbar.sortName') },
+    { value: 'date', label: t('toolbar.sortDate') },
+    { value: 'size', label: t('toolbar.sortSize') },
   ];
 
   let selectedSortOption = $derived(
@@ -104,9 +105,9 @@
     {#if photoCount > 0}
       <span
         class="hidden shrink-0 text-[11px] tabular-nums text-muted-foreground lg:inline"
-        title="Picked in this folder"
+        title={t('toolbar.pickedInThisFolder')}
       >
-        {pickedCount} picked / {photoCount}
+        {tp(pickedCount, 'pickedCount.one', 'pickedCount.other')} / {photoCount}
       </span>
     {/if}
   </div>
@@ -116,7 +117,7 @@
     <div
       class="flex h-7 items-center rounded-md border bg-background p-0.5"
       role="group"
-      aria-label="Cull filter"
+      aria-label={t('toolbar.cullFilter')}
     >
       {#each filterOptions as option (option.value)}
         <button
@@ -142,10 +143,10 @@
           : 'bg-background text-muted-foreground hover:text-foreground'
       }`}
       aria-pressed={$autoAdvance}
-      title="After P, X, or U, move to the next photo"
+      title={t('toolbar.advanceTitle')}
       onclick={() => autoAdvance.set(!$autoAdvance)}
     >
-      Advance
+      {t('toolbar.advance')}
     </button>
   </div>
 
@@ -156,10 +157,10 @@
       variant="outline"
       size="sm"
       class="h-7 shrink-0 gap-1.5 bg-background px-2 text-[11px] font-medium"
-      title="Open Folder (O)"
+      title={t('toolbar.openFolderTitle')}
     >
       <FolderOpen size={14} />
-      <span class="whitespace-nowrap">Open Folder</span>
+      <span class="whitespace-nowrap">{t('toolbar.openFolder')}</span>
     </Button>
 
     <div class="relative shrink-0" bind:this={viewOptionsRef}>
@@ -167,10 +168,10 @@
         variant={showViewOptions ? 'secondary' : 'outline'}
         size="icon"
         class="h-7 w-7 shrink-0 bg-background px-0"
-        aria-label="View options"
+        aria-label={t('toolbar.viewOptions')}
         aria-expanded={showViewOptions}
         aria-haspopup="true"
-        title="View options"
+        title={t('toolbar.viewOptions')}
         onclick={() => (showViewOptions = !showViewOptions)}
       >
         <MoreHorizontal size={16} />
@@ -180,7 +181,7 @@
         <div
           class="absolute right-0 top-full z-30 mt-1.5 w-[280px] space-y-3 rounded-md border bg-background p-3 shadow-md"
           role="region"
-          aria-label="View options"
+          aria-label={t('toolbar.viewOptions')}
         >
           {#if canStartSlideshow}
             <button
@@ -190,11 +191,12 @@
                 showViewOptions = false;
                 onStartSlideshow?.();
               }}
-              aria-label="Start slideshow (S)"
-              title="Start slideshow (S)"
+              aria-label={t('toolbar.startSlideshowTitle')}
+              title={t('toolbar.startSlideshowTitle')}
             >
               <Play size={13} class="fill-current" />
-              <span class="flex-1 text-left">Start slideshow</span>
+              <span class="flex-1 text-left">{t('toolbar.startSlideshow')}</span
+              >
               <span class="text-[11px] tabular-nums text-muted-foreground"
                 >S</span
               >
@@ -203,7 +205,7 @@
 
           <div class="space-y-1.5">
             <Label for="view-options-search" class="text-xs font-medium"
-              >Search</Label
+              >{t('toolbar.search')}</Label
             >
             <div class="relative">
               <Search
@@ -212,7 +214,7 @@
               <Input
                 id="view-options-search"
                 type="search"
-                placeholder="Search files..."
+                placeholder={t('toolbar.searchPlaceholder')}
                 class="h-8 w-full bg-background pl-9"
                 value={$searchQuery}
                 oninput={handleSearchInput}
@@ -221,7 +223,7 @@
           </div>
 
           <div class="space-y-1.5">
-            <Label class="text-xs font-medium">Sort</Label>
+            <Label class="text-xs font-medium">{t('toolbar.sort')}</Label>
             <div class="flex items-center gap-2">
               <Select.Root
                 type="single"
@@ -232,7 +234,7 @@
               >
                 <Select.Trigger
                   class="h-8 flex-1 bg-background"
-                  aria-label="Sort by"
+                  aria-label={t('toolbar.sortBy')}
                 >
                   {selectedSortOption.label}
                 </Select.Trigger>
@@ -249,8 +251,12 @@
                 size="icon"
                 class="h-8 w-8 shrink-0 bg-background"
                 onclick={toggleSortOrder}
-                aria-label={`Sort ${$sortOrder === 'asc' ? 'Ascending' : 'Descending'}`}
-                title={$sortOrder === 'asc' ? 'Ascending' : 'Descending'}
+                aria-label={$sortOrder === 'asc'
+                  ? t('toolbar.sortAscendingLabel')
+                  : t('toolbar.sortDescendingLabel')}
+                title={$sortOrder === 'asc'
+                  ? t('toolbar.sortAscending')
+                  : t('toolbar.sortDescending')}
               >
                 {#if $sortOrder === 'asc'}
                   <ArrowUp class="h-4 w-4 text-muted-foreground" />
@@ -262,11 +268,11 @@
           </div>
 
           <div class="space-y-1.5">
-            <Label class="text-xs font-medium">Frame</Label>
+            <Label class="text-xs font-medium">{t('toolbar.frame')}</Label>
             <div
               class="flex h-8 items-center rounded-md border bg-muted/40 p-0.5"
               role="group"
-              aria-label="Thumbnail framing"
+              aria-label={t('toolbar.thumbnailFraming')}
             >
               <button
                 type="button"
@@ -277,9 +283,9 @@
                 }`}
                 aria-pressed={$gridFit === 'fill'}
                 onclick={() => gridFit.set('fill')}
-                title="Crop thumbnails to fill the square"
+                title={t('toolbar.fillTitle')}
               >
-                Fill
+                {t('toolbar.fill')}
               </button>
               <button
                 type="button"
@@ -290,16 +296,18 @@
                 }`}
                 aria-pressed={$gridFit === 'fit'}
                 onclick={() => gridFit.set('fit')}
-                title="Show the whole photo"
+                title={t('toolbar.fitTitle')}
               >
-                Fit
+                {t('toolbar.fit')}
               </button>
             </div>
           </div>
 
           <div class="space-y-1.5">
             <div class="flex items-center justify-between">
-              <Label class="text-xs font-medium">Thumbnail Size</Label>
+              <Label class="text-xs font-medium"
+                >{t('toolbar.thumbnailSize')}</Label
+              >
               <span class="text-[11px] tabular-nums text-muted-foreground">
                 {$gridSize}px
               </span>
