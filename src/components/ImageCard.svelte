@@ -191,6 +191,7 @@
           src={imageSrc}
           alt={fileName}
           loading={isVisible ? 'eager' : 'lazy'}
+          decoding="async"
           class={`h-full w-full transition-opacity duration-300 ${
             showWholeFrame ? 'object-contain' : 'object-cover'
           } ${imageLoaded ? 'opacity-100' : 'opacity-0'}`}
@@ -205,12 +206,12 @@
     </div>
 
     <button
-      class={`absolute right-2 top-2 rounded-full p-2 shadow-md backdrop-blur-sm transition-opacity duration-200 ${
+      class={`absolute right-2 top-2 rounded-full p-2 shadow-md transition-opacity duration-200 ${
         isPicked
-          ? 'bg-background/90 text-red-600'
+          ? 'bg-background/95 text-red-600'
           : isRejected
-            ? 'bg-background/90 text-foreground'
-            : 'bg-background/80 text-muted-foreground opacity-0 hover:text-red-600 group-hover:opacity-100'
+            ? 'bg-background/95 text-foreground'
+            : 'bg-background/90 text-muted-foreground opacity-0 hover:text-red-600 group-hover:opacity-100'
       }`}
       onclick={onBadgeClick}
       aria-label={isPicked
