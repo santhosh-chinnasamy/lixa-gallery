@@ -25,6 +25,8 @@
     cullFilter,
     cullFlags,
     autoAdvance,
+    pendingResumePhotoPath,
+    folderSessions,
   } from '../stores/galleryStore';
   import { loadSubfolder } from './common/ImageOperations';
   import FolderIcon from '@lucide/svelte/icons/folder';
@@ -62,6 +64,13 @@
     embedded
       ? 0
       : photoList.filter((photo) => $cullFlags.get(photo.path) === 'picked')
+          .length,
+  );
+
+  const rejectedCount = $derived(
+    embedded
+      ? 0
+      : photoList.filter((photo) => $cullFlags.get(photo.path) === 'rejected')
           .length,
   );
 
@@ -462,6 +471,64 @@
     if (embedded || fromFavourites) return;
     setShortcutLayer('grid', true);
     return () => setShortcutLayer('grid', false);
+  });
+
+  // Resume the last viewed photo once the restored session's list is ready.
+  $effect(() => {
+    if (embedded || fromFavourites) return;
+    const pending = $pendingResumePhotoPath;
+    if (!pending) return;
+    if (
+      photoList.length > 0 &&
+      !photoList.some((photo) => photo.path === pending)
+    ) {
+      pendingResumePhotoPath.set(null);
+      return;
+    }
+    const index = processedPhotos.findIndex((photo) => photo.path === pending);
+    if (index < 0) return;
+    activeIndex = index;
+    pendingResumePhotoPath.set(null);
+    queueMicrotask(() => {
+      const api = get(virtualizer);
+      api.scrollToIndex(index, { align: 'center' });
+    });
+    if (!selectedImage && !isSlideshowOpen) focusCard = true;
+  });
+
+  // Persist folder position, filter/sort, and progress with a short debounce.
+  $effect(() => {
+    if (embedded || fromFavourites) return;
+    if ($pendingResumePhotoPath) return;
+    const folder = $currentFolder;
+    if (!folder || photoList.length === 0) return;
+    const totalCount = photoList.length;
+    const index = activeIndex;
+    const list = processedPhotos;
+    const filter = $cullFilter;
+    const by = $sortBy;
+    const order = $sortOrder;
+    const picked = pickedCount;
+    const rejected = rejectedCount;
+    folderSessions.saveCurrent({
+      lastPhotoPath: list[index]?.path ?? null,
+      filter,
+      sortBy: by,
+      sortOrder: order,
+      pickedCount: picked,
+      rejectedCount: rejected,
+      totalCount,
+    });
+  });
+
+  $effect(() => {
+    if (embedded || fromFavourites) return;
+    const onBeforeUnload = () => folderSessions.flush();
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      folderSessions.flush();
+    };
   });
 </script>
 

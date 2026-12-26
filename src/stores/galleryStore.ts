@@ -10,7 +10,21 @@ import {
   type CullFlag,
   type PhotoCullState,
 } from '../lib/cull';
+import {
+  createCullHistory,
+  type CullFlagChange,
+  type CullHistoryEntry,
+} from '../lib/cullHistory';
 import { isPathInsideFolder } from '../lib/pathMatch';
+import {
+  getSession,
+  readSessionMap,
+  removeSession,
+  upsertSession,
+  writeSessionMap,
+  type FolderSession,
+  type FolderSessionMap,
+} from '../lib/sessionState';
 import type { FavouriteFolderGroup, PhotoMetadata } from '../types/photo';
 import { toasts } from './toastStore';
 
@@ -113,6 +127,8 @@ function createIndexedGroupList() {
 export const photos = createIndexedPhotoList();
 export const isLoading = writable(false);
 export const currentFolder = writable<string | null>(null);
+/** Photo path to reveal after a folder's saved session is restored. */
+export const pendingResumePhotoPath = writable<string | null>(null);
 /** Folder session from the last successful `scan_folder`. */
 export const folderGeneration = writable(0);
 /**
@@ -159,6 +175,121 @@ function createCullFilterStore() {
 
 export const cullFilter = createCullFilterStore();
 
+export type FolderSessionUpdate = Partial<
+  Pick<
+    FolderSession,
+    | 'lastPhotoPath'
+    | 'filter'
+    | 'sortBy'
+    | 'sortOrder'
+    | 'pickedCount'
+    | 'rejectedCount'
+    | 'totalCount'
+  >
+>;
+
+function createFolderSessionsStore() {
+  const store = writable<FolderSessionMap>(readSessionMap());
+  let pendingPath: string | null = null;
+  let pendingUpdate: FolderSessionUpdate = {};
+  let timer: ReturnType<typeof setTimeout> | null = null;
+
+  function applyUpdate(
+    base: FolderSession,
+    folderPath: string,
+    update: FolderSessionUpdate,
+    updatedAt: number,
+  ): FolderSession {
+    return {
+      folderPath,
+      lastPhotoPath:
+        update.lastPhotoPath !== undefined
+          ? update.lastPhotoPath
+          : base.lastPhotoPath,
+      filter: update.filter ?? base.filter,
+      sortBy: update.sortBy ?? base.sortBy,
+      sortOrder: update.sortOrder ?? base.sortOrder,
+      pickedCount: update.pickedCount ?? base.pickedCount,
+      rejectedCount: update.rejectedCount ?? base.rejectedCount,
+      totalCount: update.totalCount ?? base.totalCount,
+      updatedAt,
+    };
+  }
+
+  function flush() {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    const folderPath = pendingPath;
+    const update = pendingUpdate;
+    pendingPath = null;
+    pendingUpdate = {};
+    if (!folderPath) return;
+
+    const map = get(store);
+    const existing = getSession(map, folderPath);
+    const base: FolderSession = existing ?? {
+      folderPath,
+      lastPhotoPath: null,
+      filter: 'all',
+      sortBy: 'name',
+      sortOrder: 'asc',
+      pickedCount: 0,
+      rejectedCount: 0,
+      totalCount: 0,
+      updatedAt: 0,
+    };
+    const session = applyUpdate(base, folderPath, update, Date.now());
+    const nextMap = upsertSession(map, session);
+    store.set(nextMap);
+    writeSessionMap(nextMap);
+  }
+
+  function saveCurrent(update: FolderSessionUpdate) {
+    const folderPath = get(currentFolder);
+    if (!folderPath) return;
+    if (pendingPath && pendingPath !== folderPath) flush();
+    pendingPath = folderPath;
+    pendingUpdate = { ...pendingUpdate, ...update };
+    if (timer !== null) clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = null;
+      flush();
+    }, 250);
+  }
+
+  return {
+    subscribe: store.subscribe,
+    getForFolder(path: string): FolderSession | null {
+      return getSession(get(store), path);
+    },
+    saveCurrent,
+    flush,
+    remove(path: string) {
+      flush();
+      const nextMap = removeSession(get(store), path);
+      store.set(nextMap);
+      writeSessionMap(nextMap);
+    },
+  };
+}
+
+export const folderSessions = createFolderSessionsStore();
+
+export function restoreSessionForFolder(path: string): FolderSession | null {
+  const session = folderSessions.getForFolder(path);
+  if (!session) {
+    pendingResumePhotoPath.set(null);
+    return null;
+  }
+  cullFilter.set(session.filter);
+  sortBy.set(session.sortBy);
+  sortOrder.set(session.sortOrder);
+  pendingResumePhotoPath.set(session.lastPhotoPath);
+  return session;
+}
+
 function createAutoAdvanceStore() {
   const STORAGE_KEY = 'cull_auto_advance';
   const initial =
@@ -181,10 +312,27 @@ export const autoAdvance = createAutoAdvanceStore();
 
 type StoredFlag = Exclude<CullFlag, 'unflagged'>;
 
+export const canUndo = writable(false);
+export const canRedo = writable(false);
+
+function describeHistoryEntry(
+  prefix: 'Undid' | 'Redid',
+  entry: CullHistoryEntry,
+): string {
+  if (entry.label) return `${prefix} ${entry.label}`;
+  if (entry.changes.length === 1) {
+    const path = entry.changes[0].path;
+    const name = path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+    return `${prefix} change to ${name}`;
+  }
+  return `${prefix} ${entry.changes.length} changes`;
+}
+
 function createCullFlagStore() {
   const flags = writable<Map<string, StoredFlag>>(new Map());
   const queue = createKeyedQueue();
   const latestSequence = new Map<string, number>();
+  const history = createCullHistory();
   let nextSequence = 0;
 
   function current(): Map<string, StoredFlag> {
@@ -193,6 +341,11 @@ function createCullFlagStore() {
 
   function flagOf(path: string): CullFlag {
     return current().get(path) ?? 'unflagged';
+  }
+
+  function syncHistoryState() {
+    canUndo.set(history.canUndo());
+    canRedo.set(history.canRedo());
   }
 
   function writeLocal(path: string, flag: CullFlag) {
@@ -204,16 +357,64 @@ function createCullFlagStore() {
     });
   }
 
+  function applyBatch(changes: CullFlagChange[], direction: 'undo' | 'redo') {
+    if (changes.length === 0) return;
+
+    const updates = changes.map((change) => ({
+      path: change.path,
+      target: direction === 'undo' ? change.previous : change.next,
+      rollback: flagOf(change.path),
+    }));
+
+    flags.update((map) => {
+      const next = new Map(map);
+      for (const update of updates) {
+        if (update.target === 'unflagged') next.delete(update.path);
+        else next.set(update.path, update.target);
+      }
+      return next;
+    });
+
+    const tasks = updates.map(({ path, target, rollback }) => {
+      const sequence = ++nextSequence;
+      latestSequence.set(path, sequence);
+      return queue.enqueue(path, async () => {
+        try {
+          await invoke('set_cull_flag', { path, flag: target });
+        } catch (error) {
+          const message = favouriteToggleError(error);
+          reportError(message);
+          toasts.show(message);
+          if (latestSequence.get(path) === sequence) {
+            writeLocal(path, rollback);
+          }
+        } finally {
+          if (latestSequence.get(path) === sequence) {
+            latestSequence.delete(path);
+          }
+        }
+      });
+    });
+
+    void Promise.allSettled(tasks).then(() => {
+      if (favouritesPageIsOpen()) void refreshFavourites();
+    });
+  }
+
   return {
     subscribe: flags.subscribe,
     flagOf,
     apply: (
       path: string,
       action: CullAction,
-      options?: { toggle?: boolean },
+      options?: { toggle?: boolean; recordHistory?: boolean },
     ) => {
       const previous = flagOf(path);
       const next = flagAfterAction(previous, action, options);
+      if (previous !== next && options?.recordHistory !== false) {
+        history.record([{ path, previous, next }]);
+        syncHistoryState();
+      }
       const sequence = ++nextSequence;
       latestSequence.set(path, sequence);
       writeLocal(path, next);
@@ -233,6 +434,25 @@ function createCullFlagStore() {
           }
         }
       });
+    },
+    undo: () => {
+      const entry = history.undo();
+      if (!entry) return;
+      syncHistoryState();
+      applyBatch(entry.changes, 'undo');
+      toasts.show(describeHistoryEntry('Undid', entry), undefined, 'info');
+    },
+    redo: () => {
+      const entry = history.redo();
+      if (!entry) return;
+      syncHistoryState();
+      applyBatch(entry.changes, 'redo');
+      toasts.show(describeHistoryEntry('Redid', entry), undefined, 'info');
+    },
+    recordHistory: (changes: CullFlagChange[], label?: string) => {
+      const recorded = history.record(changes, label);
+      syncHistoryState();
+      return recorded;
     },
     initialize: async () => {
       try {
@@ -429,17 +649,37 @@ const pickedPaths = derived(cullFlags, ($flags) => {
   return picked;
 });
 
+function pickedToUnflagged(paths: string[]): CullFlagChange[] {
+  return paths.map((path) => ({
+    path,
+    previous: 'picked' as const,
+    next: 'unflagged' as const,
+  }));
+}
+
 export const favorites = {
   subscribe: pickedPaths.subscribe,
   initialize: () => cullFlags.initialize(),
   has: (path: string) => get(pickedPaths).has(path),
   toggle: (path: string) => cullFlags.apply(path, 'pick'),
   clear: async () => {
+    const clearedPaths = [...get(pickedPaths)];
     try {
       await invoke('clear_favourites');
       cullFlags.dropPicked();
       favouritePhotos.set([]);
       favouriteFolderGroups.set([]);
+      if (clearedPaths.length > 0) {
+        cullFlags.recordHistory(
+          pickedToUnflagged(clearedPaths),
+          'clear all picks',
+        );
+        toasts.show(
+          `Cleared ${clearedPaths.length} picks`,
+          { label: 'Undo', run: () => void cullFlags.undo() },
+          'info',
+        );
+      }
     } catch (error) {
       const message = `Couldn't clear picks. ${errorText(error)}`;
       reportError(message);
@@ -447,10 +687,24 @@ export const favorites = {
     }
   },
   clearPrefix: async (prefix: string) => {
+    const clearedPaths = [...get(pickedPaths)].filter((path) =>
+      isPathInsideFolder(path, prefix),
+    );
     try {
       await invoke('clear_favourites_by_prefix', { prefix });
       cullFlags.dropPickedPrefix(prefix);
       await refreshFavourites();
+      if (clearedPaths.length > 0) {
+        cullFlags.recordHistory(
+          pickedToUnflagged(clearedPaths),
+          'clear folder picks',
+        );
+        toasts.show(
+          `Cleared ${clearedPaths.length} picks in folder`,
+          { label: 'Undo', run: () => void cullFlags.undo() },
+          'info',
+        );
+      }
     } catch (error) {
       const message = `Couldn't clear picks. ${errorText(error)}`;
       reportError(message);
@@ -505,6 +759,7 @@ export async function refreshFavourites() {
 }
 
 export function clearPhotos() {
+  folderSessions.flush();
   photos.set([]);
   currentFolder.set(null);
   folderGeneration.set(0);
