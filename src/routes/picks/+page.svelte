@@ -459,7 +459,8 @@
   {:else}
     <!-- Slim outcome toolbar -->
     <div
-      class="flex shrink-0 flex-nowrap items-center justify-between gap-2 border-b bg-background px-3 py-1.5"
+      data-tauri-drag-region
+      class="flex shrink-0 flex-nowrap items-center justify-between gap-2 border-b bg-card px-3 py-1.5"
     >
       <div class="flex min-w-0 items-center gap-2">
         {#if $currentFolder}

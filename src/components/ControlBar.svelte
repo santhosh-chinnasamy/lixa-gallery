@@ -92,7 +92,8 @@
 />
 
 <div
-  class="sticky top-0 z-20 flex h-9 flex-nowrap items-center justify-between gap-2 border-b bg-background px-2.5 lg:px-3"
+  data-tauri-drag-region
+  class="sticky top-0 z-20 flex h-9 flex-nowrap items-center justify-between gap-2 border-b bg-card px-2.5 lg:px-3"
 >
   <!-- Left: sidebar toggle + breadcrumbs -->
   <div class="flex min-w-0 flex-1 items-center gap-1.5">
