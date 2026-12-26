@@ -175,18 +175,24 @@
     return rows * columns;
   }
 
-  async function markActive(action: CullAction) {
-    const photo = processedPhotos[activeIndex];
-    if (!photo) return;
+  function markActive(action: CullAction) {
     const index = activeIndex;
+    const photo = processedPhotos[index];
+    if (!photo) return;
     const path = photo.path;
-    await cullFlags.apply(path, action);
-    if (!get(autoAdvance)) return;
-    await tick();
+    const advance = get(autoAdvance);
+    void cullFlags.apply(path, action, { toggle: !advance });
+    if (!advance) return;
     if (processedPhotos[index]?.path === path) {
       if (index < processedPhotos.length - 1) moveTo(index + 1);
-    } else if (processedPhotos.length > 0) {
-      moveTo(Math.min(index, processedPhotos.length - 1));
+      return;
+    }
+    if (processedPhotos.length > 0) {
+      void tick().then(() => {
+        if (processedPhotos.length > 0) {
+          moveTo(Math.min(index, processedPhotos.length - 1));
+        }
+      });
     }
   }
 
