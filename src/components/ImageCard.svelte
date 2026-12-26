@@ -131,7 +131,7 @@
 </script>
 
 <Card.Root
-  class={`group relative cursor-pointer transition-colors duration-150 hover:border-foreground/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background ${
+  class={`group relative cursor-pointer transition-colors duration-150 hover:border-foreground/30 focus-visible:outline-none focus-visible:[box-shadow:var(--focus-ring)] ${
     isActive ? 'ring-2 ring-primary ring-offset-2 ring-offset-background' : ''
   }`}
   {tabindex}
@@ -199,7 +199,8 @@
           onerror={handleImageError}
         />
         {#if isRejected}
-          <div class="pointer-events-none absolute inset-0 bg-background/55"
+          <div
+            class="pointer-events-none absolute inset-0 bg-background/55"
           ></div>
         {/if}
       {/if}

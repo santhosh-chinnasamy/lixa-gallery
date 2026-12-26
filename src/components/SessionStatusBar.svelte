@@ -6,6 +6,7 @@
     currentFolder,
     autoAdvance,
   } from '../stores/galleryStore';
+  import { t, tp } from '$lib/i18n';
 
   let copied = $state(false);
   let copyTimer: ReturnType<typeof setTimeout> | undefined;
@@ -55,19 +56,24 @@
     type="button"
     class="flex min-w-0 items-center gap-2 text-left transition-colors hover:text-foreground"
     title={$currentFolder ?? undefined}
-    aria-label={copied ? 'Copied' : 'Copy folder path'}
+    aria-label={copied ? t('statusBar.copied') : t('statusBar.copyFolderPath')}
     onclick={handleCopyPath}
   >
     {#if copied}
-      <span class="shrink-0">Copied</span>
+      <span class="shrink-0">{t('statusBar.copied')}</span>
     {:else}
       <span class="truncate">{$currentFolder ?? ''}</span>
     {/if}
   </button>
 
   <span class="shrink-0 whitespace-nowrap">
-    {total} photos · {picked} picked · {rejected} rejected · Advance {$autoAdvance
-      ? 'on'
-      : 'off'}
+    {tp(total, 'photo.one', 'photo.other')} · {tp(
+      picked,
+      'pickedCount.one',
+      'pickedCount.other',
+    )} · {tp(rejected, 'rejectedCount.one', 'rejectedCount.other')} · {t(
+      'statusBar.advance',
+    )}
+    {$autoAdvance ? t('statusBar.on') : t('statusBar.off')}
   </span>
 </div>
