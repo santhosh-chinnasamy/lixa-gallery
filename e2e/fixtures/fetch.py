@@ -15,6 +15,7 @@ import html
 import json
 import os
 import re
+import shutil
 import sys
 import time
 import urllib.error
@@ -157,9 +158,24 @@ def sha1_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def download_file(url: str, dest: Path, expected_sha1: str | None) -> int:
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def download_file(
+    url: str,
+    dest: Path,
+    expected_sha1: str | None,
+    expected_sha256: str | None = None,
+) -> int:
     if dest.exists() and dest.stat().st_size > 0:
-        if expected_sha1 is None or sha1_file(dest) == expected_sha1:
+        if (expected_sha1 is None or sha1_file(dest) == expected_sha1) and (
+            expected_sha256 is None or sha256_file(dest) == expected_sha256
+        ):
             return dest.stat().st_size
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_suffix(dest.suffix + ".part")
@@ -210,6 +226,11 @@ def download_file(url: str, dest: Path, expected_sha1: str | None) -> int:
         if got_sha != expected_sha1:
             part.unlink(missing_ok=True)
             raise RuntimeError("checksum mismatch")
+    if expected_sha256 is not None:
+        got_sha = sha256_file(part)
+        if got_sha != expected_sha256:
+            part.unlink(missing_ok=True)
+            raise RuntimeError("sha256 checksum mismatch")
     os.replace(part, dest)
     return dest.stat().st_size
 
@@ -443,6 +464,89 @@ def cache_raw(cache: Path, url: str) -> dict | None:
     }
 
 
+def load_lock(path: Path) -> list[dict]:
+    if not path.exists():
+        raise RuntimeError(f"lock file not found: {path}")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, list):
+        raise RuntimeError("lock file must contain a JSON array")
+    entries: list[dict] = []
+    for item in data:
+        if not isinstance(item, dict):
+            raise RuntimeError("lock entry must be a JSON object")
+        for key in ("url", "sha256", "kind", "cache_rel", "ext"):
+            if not item.get(key):
+                raise RuntimeError(f"lock entry missing {key}")
+        entries.append(item)
+    return entries
+
+
+def write_lock(path: Path, cache: Path, rows: list[dict]) -> None:
+    entries: list[dict] = []
+    seen_sha: set[tuple[str, str]] = set()
+    for row in rows:
+        src = cache / row["cache_rel"]
+        if not src.exists():
+            raise RuntimeError(f"cannot lock missing cache file: {row['cache_rel']}")
+        digest = sha256_file(src)
+        dedupe_key = (row.get("kind", ""), digest)
+        if dedupe_key in seen_sha:
+            continue
+        seen_sha.add(dedupe_key)
+        entries.append(
+            {
+                "url": row.get("source_url", ""),
+                "sha256": digest,
+                "sha1": row.get("sha1") or sha1_file(src),
+                "bytes": int(row.get("bytes") or src.stat().st_size),
+                "kind": row.get("kind", ""),
+                "ext": row.get("ext", ""),
+                "original_name": row.get("original_name", ""),
+                "license": row.get("license", ""),
+                "author": row.get("author", ""),
+                "cache_rel": row.get("cache_rel", ""),
+            }
+        )
+    entries.sort(key=lambda item: (item["kind"], item["sha256"]))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(entries, indent=2) + "\n", encoding="utf-8")
+
+
+def fetch_locked(cache: Path, lock_path: Path) -> list[dict]:
+    entries = load_lock(lock_path)
+    cache_root = cache.resolve()
+    rows: list[dict] = []
+    for entry in entries:
+        dest = (cache / entry["cache_rel"]).resolve()
+        if cache_root not in dest.parents:
+            raise RuntimeError(f"lock entry escapes cache dir: {entry['cache_rel']}")
+        if dest.exists():
+            if sha256_file(dest) != entry["sha256"]:
+                raise RuntimeError(f"sha256 mismatch for {entry['cache_rel']}")
+        else:
+            try:
+                download_file(entry["url"], dest, entry.get("sha1") or None, entry["sha256"])
+            except Exception as err:  # noqa: BLE001 - fail loudly on locked download
+                raise RuntimeError(f"locked download failed for {entry['cache_rel']}: {err}") from err
+            if sha256_file(dest) != entry["sha256"]:
+                raise RuntimeError(f"sha256 mismatch for {entry['cache_rel']}")
+        rows.append(
+            {
+                "sha1": entry.get("sha1") or sha1_file(dest),
+                "kind": entry["kind"],
+                "bytes": str(dest.stat().st_size),
+                "license": entry.get("license", ""),
+                "author": entry.get("author", ""),
+                "source_url": entry["url"],
+                "cache_rel": entry["cache_rel"],
+                "original_name": entry.get("original_name", ""),
+                "ext": entry["ext"],
+            }
+        )
+        log(cache, f"lock cached {entry['kind']} {entry['cache_rel']}")
+    return rows
+
+
 def link_or_copy(src: Path, dest: Path) -> None:
     dest.parent.mkdir(parents=True, exist_ok=True)
     if dest.exists():
@@ -455,10 +559,35 @@ def link_or_copy(src: Path, dest: Path) -> None:
 
 
 def build_sets(cache: Path, sets: Path, rows: list[dict]) -> dict:
-    jpegs = [cache / row["cache_rel"] for row in rows if row["kind"] == "jpeg" and (cache / row["cache_rel"]).exists()]
-    raws = [cache / row["cache_rel"] for row in rows if row["kind"] == "raw" and (cache / row["cache_rel"]).exists()]
+    jpegs = sorted(
+        (
+            cache / row["cache_rel"]
+            for row in rows
+            if row["kind"] == "jpeg" and (cache / row["cache_rel"]).exists()
+        ),
+        key=lambda path: path.name,
+    )
+    raws = sorted(
+        (
+            cache / row["cache_rel"]
+            for row in rows
+            if row["kind"] == "raw" and (cache / row["cache_rel"]).exists()
+        ),
+        key=lambda path: path.name,
+    )
     if len(jpegs) < 20:
         raise SystemExit(f"need at least 20 cached jpegs, have {len(jpegs)}")
+
+    a_dir = sets / "A-flat-2000"
+    d_dir = sets / "D-flat-1000"
+    e_dir = sets / "E-export"
+    b_dir = sets / "B-mixed-500"
+    c_dir = sets / "C-nested"
+    sets.mkdir(parents=True, exist_ok=True)
+    for folder in (a_dir, d_dir, e_dir, b_dir, c_dir):
+        if folder.exists():
+            shutil.rmtree(folder)
+        folder.mkdir(parents=True, exist_ok=True)
 
     def take_jpeg(index: int) -> Path:
         return jpegs[index % len(jpegs)]
@@ -467,22 +596,18 @@ def build_sets(cache: Path, sets: Path, rows: list[dict]) -> dict:
         return raws[index % len(raws)]
 
     # A: 2000 flat unique names.
-    a_dir = sets / "A-flat-2000"
     for i in range(2000):
         link_or_copy(take_jpeg(i), a_dir / f"frame_{i:04d}.jpg")
 
     # D: 1000 flat, different names, overlapping sources (page cache shared).
-    d_dir = sets / "D-flat-1000"
     for i in range(1000):
         link_or_copy(take_jpeg(i + 17), d_dir / f"roll_{i:04d}.jpg")
 
     # Small folder used by the export scenario so a move cannot relocate A/D.
-    e_dir = sets / "E-export"
     for i in range(24):
         link_or_copy(take_jpeg(i + 3), e_dir / f"export_{i:04d}.jpg")
 
     # B: ~500 mixed, RAW+JPEG pairs share a basename.
-    b_dir = sets / "B-mixed-500"
     pair_count = min(80, len(raws)) if raws else 0
     made = 0
     for i in range(pair_count):
@@ -518,9 +643,9 @@ def build_sets(cache: Path, sets: Path, rows: list[dict]) -> dict:
             # Sprinkle a raw into larger folders when we have them.
             if raws and i == 0:
                 raw = take_raw(cursor)
-                link_or_copy(raw, sets / "C-nested" / folder / f"frame_{i:04d}{raw.suffix.lower()}")
+                link_or_copy(raw, c_dir / folder / f"frame_{i:04d}{raw.suffix.lower()}")
             else:
-                link_or_copy(src, sets / "C-nested" / folder / f"frame_{i:04d}.jpg")
+                link_or_copy(src, c_dir / folder / f"frame_{i:04d}.jpg")
             cursor += 1
 
     def count_files(path: Path) -> int:
@@ -534,7 +659,7 @@ def build_sets(cache: Path, sets: Path, rows: list[dict]) -> dict:
         "raw_exts": dict(Counter(p.suffix.lower() for p in raws)),
         "set_A": count_files(a_dir),
         "set_B": count_files(b_dir),
-        "set_C": count_files(sets / "C-nested"),
+        "set_C": count_files(c_dir),
         "set_D": count_files(d_dir),
         "set_E": count_files(e_dir),
     }
@@ -580,9 +705,35 @@ def cmd_layout(cache: Path, sets: Path) -> None:
     )
 
 
-def cmd_fetch(cache: Path, sets: Path) -> None:
+def cmd_fetch(
+    cache: Path,
+    sets: Path,
+    lock_file: Path | None = None,
+    lock: bool = False,
+    should_write_lock: bool = False,
+) -> None:
     cache.mkdir(parents=True, exist_ok=True)
     manifest_path = cache / "manifest.csv"
+
+    def finish(rows: list[dict]) -> None:
+        summary = build_sets(cache, sets, rows)
+        print(
+            "SUMMARY "
+            f"jpeg_unique={summary['jpeg_unique']} jpeg_bytes={summary['jpeg_bytes']} "
+            f"raw_unique={summary['raw_unique']} raw_bytes={summary['raw_bytes']} "
+            f"exts={summary['raw_exts']} "
+            f"A={summary['set_A']} B={summary['set_B']} C={summary['set_C']} D={summary['set_D']} E={summary['set_E']}"
+        )
+
+    if lock:
+        assert lock_file is not None
+        rows = fetch_locked(cache, lock_file)
+        save_manifest(manifest_path, {row["source_url"]: row for row in rows})
+        if should_write_lock:
+            write_lock(lock_file, cache, rows)
+        finish(rows)
+        return
+
     rows = load_manifest(manifest_path)
     have_jpeg = sum(1 for row in rows.values() if row["kind"] == "jpeg" and (cache / row["cache_rel"]).exists())
     have_raw = sum(1 for row in rows.values() if row["kind"] == "raw" and (cache / row["cache_rel"]).exists())
@@ -625,14 +776,10 @@ def cmd_fetch(cache: Path, sets: Path) -> None:
         save_manifest(manifest_path, rows)
 
     save_manifest(manifest_path, rows)
-    summary = build_sets(cache, sets, list(rows.values()))
-    print(
-        "SUMMARY "
-        f"jpeg_unique={summary['jpeg_unique']} jpeg_bytes={summary['jpeg_bytes']} "
-        f"raw_unique={summary['raw_unique']} raw_bytes={summary['raw_bytes']} "
-        f"exts={summary['raw_exts']} "
-        f"A={summary['set_A']} B={summary['set_B']} C={summary['set_C']} D={summary['set_D']} E={summary['set_E']}"
-    )
+    if should_write_lock:
+        assert lock_file is not None
+        write_lock(lock_file, cache, list(rows.values()))
+    finish(list(rows.values()))
 
 
 def main() -> None:
@@ -640,12 +787,17 @@ def main() -> None:
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--sets", type=Path, required=True)
     parser.add_argument("--layout-only", action="store_true")
+    parser.add_argument("--lock-file", type=Path)
+    parser.add_argument("--lock", action="store_true")
+    parser.add_argument("--write-lock", action="store_true")
     args = parser.parse_args()
     try:
+        if (args.lock or args.write_lock) and args.lock_file is None:
+            raise RuntimeError("--lock/--write-lock requires --lock-file")
         if args.layout_only:
             cmd_layout(args.cache, args.sets)
         else:
-            cmd_fetch(args.cache, args.sets)
+            cmd_fetch(args.cache, args.sets, args.lock_file, args.lock, args.write_lock)
     except Exception as err:  # noqa: BLE001
         # Keep stdout small even on failure.
         print(f"SUMMARY_ERROR {err.__class__.__name__}: {err}")

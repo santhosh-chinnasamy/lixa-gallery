@@ -13,9 +13,38 @@ CACHE="${LIXA_FIXTURE_CACHE:-$E2E/fixtures/cache}"
 RUNS="${LIXA_RUNS:-3}"
 DISPLAY_NUM="${LIXA_DISPLAY:-:99}"
 SCENARIO_TIMEOUT="${LIXA_SCENARIO_TIMEOUT:-600}"
+BUDGETS="${LIXA_BUDGETS:-$E2E/budgets.json}"
+STRICT_COLD="${LIXA_STRICT_COLD:-0}"
+SKIP_BUDGETS="${LIXA_SKIP_BUDGETS:-0}"
+EXIT_CODE=0
 
 log() {
   printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"
+}
+
+write_env_json() {
+  local file="$1" branch="$2" bin="$3"
+  local bin_sha="" cpu_cores=""
+  if command -v sha256sum >/dev/null 2>&1; then
+    bin_sha="$(sha256sum "$bin" | awk '{print $1}')"
+  fi
+  if command -v nproc >/dev/null 2>&1; then
+    cpu_cores="$(nproc)"
+  fi
+  node -e '
+    const fs = require("node:fs");
+    const [file, branch, bin, binSha256, cpuCores, runs, setsDir, budgetsFile] = process.argv.slice(1);
+    fs.writeFileSync(file, JSON.stringify({
+      branch,
+      bin,
+      binSha256: binSha256 || null,
+      cpuCores: cpuCores ? Number(cpuCores) : null,
+      timestamp: new Date().toISOString(),
+      runs: Number(runs),
+      setsDir,
+      budgetsFile,
+    }, null, 2) + "\n");
+  ' "$file" "$branch" "$bin" "$bin_sha" "$cpu_cores" "$RUNS" "$SETS" "$BUDGETS"
 }
 
 cleanup() {
@@ -144,6 +173,8 @@ run_branch() {
   fi
   log "branch start: ${name} bin=${bin} runs=${RUNS}"
   mkdir -p "$OUT/$name"
+  write_env_json "$OUT/$name/env.json" "$name" "$bin"
+  log "branch ${name}: wrote env.json"
   export LIXA_SCENARIO_FILE="$OUT/$name/scenario.txt"
   log "branch ${name}: resource sampler start -> ${OUT}/${name}/samples.csv"
   python3 -u "$E2E/lib/sample.py" "$OUT/$name/samples.csv" "$OUT/$name/xdg" &
@@ -168,6 +199,23 @@ run_branch() {
   local switch_status=$?
   set -e
   log "branch ${name}: mid-decode switch exit=${switch_status}"
+  if [[ "$SKIP_BUDGETS" == "1" ]]; then
+    log "branch ${name}: budget check skipped (LIXA_SKIP_BUDGETS=1)"
+  else
+    log "branch ${name}: budget check"
+    local budget_args=("$OUT/$name" --budgets "$BUDGETS")
+    if [[ "$STRICT_COLD" == "1" ]]; then
+      budget_args+=(--strict-cold)
+    fi
+    set +e
+    node "$E2E/lib/check_budgets.mjs" "${budget_args[@]}"
+    local budget_status=$?
+    set -e
+    log "branch ${name}: budget check exit=${budget_status}"
+    if [[ "$budget_status" -ne 0 ]]; then
+      EXIT_CODE=1
+    fi
+  fi
   return 0
 }
 
@@ -204,3 +252,4 @@ for script in "$OUT"/*/perf.script; do
 done
 
 log "done: results in ${OUT}"
+exit "$EXIT_CODE"

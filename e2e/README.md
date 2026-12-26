@@ -42,7 +42,21 @@ Hardlinked folders (same inode, so the kernel page cache is shared across names)
 | `D-flat-1000` | a second large JPEG folder |
 | `E-export` | 24 JPEGs reserved for export, so a move cannot relocate A or D |
 
-`--layout-only` rebuilds those folders from whatever is already in the cache.
+`--layout-only` rebuilds those folders from whatever is already in the cache. Each set directory is deleted and recreated first, so stale extra files are removed, and JPEGs/RAWs are selected in deterministic sorted order.
+
+To make fixture bytes reproducible across machines, pass a JSON lockfile:
+
+```bash
+# Write a lockfile while fetching
+python3 e2e/fixtures/fetch.py --cache e2e/fixtures/cache --sets e2e/fixtures/sets \
+  --lock-file e2e/fixtures/manifest.json --write-lock
+
+# Reproduce from the lockfile only (no Wikimedia or raw.pixls.us crawling)
+python3 e2e/fixtures/fetch.py --cache e2e/fixtures/cache --sets e2e/fixtures/sets \
+  --lock-file e2e/fixtures/manifest.json --lock
+```
+
+`--write-lock` writes entries sorted by `kind` and `sha256` with `url`, `sha256`, `sha1`, `bytes`, `kind`, `ext`, `original_name`, `license`, `author`, and `cache_rel`. `--lock` fails on a missing lockfile, missing or mismatched SHA-256, or download failure, and downloads only the locked entries.
 
 Wikimedia answers `429` if downloads are parallel. The fetcher retries with a delay. A re-run after a 429 continues from the cache.
 
@@ -69,6 +83,21 @@ LIXA_BIN=/path/to/lixa-gallery LIXA_BRANCH=pr ./e2e/run.sh
 
 Omit `LIXA_SKIP_FIXTURES` to download (or resume) photos first. Cache and sets are gitignored.
 
+Before each branch's scenarios, `run.sh` writes `env.json` (branch, binary path and SHA-256, CPU cores, timestamp, run count, sets directory, budgets file). After the scenarios and decode switch finish, it runs `e2e/lib/check_budgets.mjs` against `e2e/budgets.json`; a failed budget sets the script's final exit code, after charts and flamegraphs are still generated.
+
+```bash
+# Run the budget gate manually against an existing branch output directory
+node e2e/lib/check_budgets.mjs e2e/out/pr
+
+# Treat missing cache drops as failures instead of a WARN
+node e2e/lib/check_budgets.mjs e2e/out/pr --strict-cold
+
+# Skip budgets missing from a partial run instead of failing
+node e2e/lib/check_budgets.mjs e2e/out/pr --skip-missing
+```
+
+`e2e/budgets.json` holds the release budgets from the 24 Nov report (cold A visible grid, mid-decode switch-back, scroll flick max frame, viewer arrows, cull picks, failed JPEG cells, and decode-switch sweep failures). Override the file with `LIXA_BUDGETS`; set `LIXA_STRICT_COLD=1` to fail when cache drops did not run, and `LIXA_SKIP_BUDGETS=1` to skip the gate while keeping plots/flamegraphs.
+
 ## What it drives
 
 `e2e/scenarios/run-all.mjs` opens the real window through tauri-driver. Timed folder opens use the sidebar **Recent Folders** button, which calls the same `loadPath` as a click on a previous session. On a fresh profile the harness writes `localStorage.recent_folders` and reloads, then clicks that button. `openFolder(..., { forceDialog: true })` also drives the GTK chooser (Ctrl+L, paste, Return, then a click on Open). On Xvfb the location bar accepts the path, but activating Open is unreliable; the timed path does not depend on it.
@@ -91,6 +120,7 @@ Everything lands in `e2e/out/<branch>/` (or `LIXA_OUT`):
 
 | File | Meaning |
 | --- | --- |
+| `env.json` | Branch, binary SHA-256, CPU cores, timestamp, runs, sets dir, budgets file |
 | `results.jsonl` | One JSON object per measurement: `gridMs`, `firstThumbMs`, `visibleMs`, `failed`, `how`, frame stats, cull counts |
 | `samples.csv` | Every 500 ms: per-core CPU, app and WebKit RSS, fds, threads, bytes read, thumbnail bytes on disk |
 | `screenshots/` | Webview PNG plus a full X root PNG (`*-root.png`) |
@@ -117,5 +147,4 @@ python3 e2e/lib/flame.py e2e/out/pr/perf.script e2e/out/pr/flame.svg
 - WebKit long tasks require the `longtask` entry type. The result records `longTasks: 0` when the webview does not emit them; frame gaps are still recorded.
 - `perf` needs permission to sample the user process (`perf_event_paranoid` ≤ 2). Release binaries keep symbol names unless stripped; there are no source line numbers.
 - One background WebKit process is sampled (the newest `WebKitWebProcess`). GPU and network processes are not in the RSS sum.
-- Folder sets are rebuilt with hardlinks. Re-running layout does not shrink a directory that already has more files than the target.
 - This harness does not start the Vite dev server. Do not point it at `cargo build --release` without `tauri/custom-protocol`.
