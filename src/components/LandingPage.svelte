@@ -1,6 +1,11 @@
 <script lang="ts">
   import { Button } from '$lib/components/ui/button';
-  import { recentFolders, isLoading } from '../stores/galleryStore';
+  import {
+    recentFolders,
+    isLoading,
+    folderSessions,
+  } from '../stores/galleryStore';
+  import { formatResumeProgress, getSession } from '../lib/sessionState';
   import { loadPhotos, loadPath } from './common/ImageOperations';
   import FolderOpenIcon from '@lucide/svelte/icons/folder-open';
   import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
@@ -47,6 +52,8 @@
 
         <div class="divide-y divide-border border-y">
           {#each $recentFolders as path (path)}
+            {@const session = getSession($folderSessions, path)}
+            {@const progress = session ? formatResumeProgress(session) : ''}
             <button
               onclick={() => handleRecentClick(path)}
               class="group flex w-full items-center justify-between gap-3 px-2 py-2 text-left transition-colors hover:bg-accent disabled:opacity-50"
@@ -61,10 +68,17 @@
                   {path}
                 </span>
               </span>
-              <ChevronRightIcon
-                size={16}
-                class="shrink-0 text-muted-foreground"
-              />
+              <span class="flex shrink-0 items-center gap-2">
+                {#if progress}
+                  <span class="text-[11px] tabular-nums text-muted-foreground">
+                    {progress} · Resume
+                  </span>
+                {/if}
+                <ChevronRightIcon
+                  size={16}
+                  class="shrink-0 text-muted-foreground"
+                />
+              </span>
             </button>
           {/each}
         </div>
