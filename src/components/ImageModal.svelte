@@ -6,8 +6,8 @@
   } from '$lib/imageSource';
   import { LruCache, VIEWER_PRELOAD_LIMIT } from '$lib/lruCache';
   import { cn } from '$lib/utils';
-  import { fade, scale as scaleTransition } from 'svelte/transition';
-  import { tick, untrack } from 'svelte';
+  import { fade } from 'svelte/transition';
+  import { onDestroy, tick, untrack } from 'svelte';
   import { get } from 'svelte/store';
   import {
     currentFolder,
@@ -42,6 +42,7 @@
     zoomTowardPoint,
   } from '$lib/viewerZoom';
   import Filename from './Filename.svelte';
+  import Flag from '@lucide/svelte/icons/flag';
   import X from '@lucide/svelte/icons/x';
   import Info from '@lucide/svelte/icons/info';
   import ImageModalControls from './ImageModalControls.svelte';
@@ -80,9 +81,6 @@
 
   const canShowPrevious = $derived(currentIndex > 0);
   const canShowNext = $derived(currentIndex < photoSource.length - 1);
-  const isFavourite = $derived(
-    selectedImage ? $favorites.has(selectedImage.path) : false,
-  );
   const cullFlag = $derived<CullFlag>(
     selectedImage
       ? ($cullFlags.get(selectedImage.path) ?? 'unflagged')
@@ -122,7 +120,11 @@
   let offsetY = $state(0);
   let zoomLocked = $state(false);
   let isDragging = $state(false);
-  let activeFilter = $state<'none' | 'grayscale' | 'sepia' | 'invert'>('none');
+  let markFeedback = $state<{
+    label: 'Picked' | 'Rejected' | 'Unflagged';
+    kind: 'pick' | 'reject' | 'unflag';
+  } | null>(null);
+  let markFeedbackTimeout: ReturnType<typeof setTimeout> | undefined;
 
   let imageEl = $state<HTMLImageElement | null>(null);
   let containerEl = $state<HTMLDivElement | null>(null);
@@ -168,8 +170,26 @@
     offsetY = 0;
   }
 
+  function showMarkFeedback(action: CullAction) {
+    if (markFeedbackTimeout) clearTimeout(markFeedbackTimeout);
+    markFeedback =
+      action === 'pick'
+        ? { label: 'Picked', kind: 'pick' }
+        : action === 'reject'
+          ? { label: 'Rejected', kind: 'reject' }
+          : { label: 'Unflagged', kind: 'unflag' };
+    markFeedbackTimeout = setTimeout(() => {
+      markFeedback = null;
+    }, 550);
+  }
+
+  onDestroy(() => {
+    if (markFeedbackTimeout) clearTimeout(markFeedbackTimeout);
+  });
+
   function mark(action: CullAction, advance: boolean) {
     if (!selectedImage) return;
+    showMarkFeedback(action);
     const path = selectedImage.path;
     const sourceSnapshot = photoSource;
     const index = sourceSnapshot.findIndex((photo) => photo.path === path);
@@ -207,68 +227,80 @@
 
     if (shortcutMatches(event, 'zoom-in')) {
       event.preventDefault();
+      event.stopPropagation();
       zoomIn();
       return;
     }
     if (shortcutMatches(event, 'zoom-out')) {
       event.preventDefault();
+      event.stopPropagation();
       zoomOut();
       return;
     }
     if (shortcutMatches(event, 'zoom-reset')) {
       event.preventDefault();
+      event.stopPropagation();
       resetZoom();
       return;
     }
     if (shortcutMatches(event, 'zoom-toggle')) {
       event.preventDefault();
+      event.stopPropagation();
       toggleZoomOneToOne();
       return;
     }
 
     if (shortcutMatches(event, 'viewer-prev')) {
       event.preventDefault();
+      event.stopPropagation();
       showPrevious();
       return;
     }
     if (shortcutMatches(event, 'viewer-next')) {
       event.preventDefault();
+      event.stopPropagation();
       showNext();
       return;
     }
     if (shortcutMatches(event, 'pick')) {
       event.preventDefault();
+      event.stopPropagation();
       mark('pick', true);
       return;
     }
     if (shortcutMatches(event, 'reject')) {
       event.preventDefault();
+      event.stopPropagation();
       mark('reject', true);
       return;
     }
     if (shortcutMatches(event, 'unflag')) {
       event.preventDefault();
+      event.stopPropagation();
       mark('unflag', true);
       return;
     }
     if (shortcutMatches(event, 'info')) {
       event.preventDefault();
+      event.stopPropagation();
       toggleInfo();
       return;
     }
     if (shortcutMatches(event, 'start-slideshow')) {
       event.preventDefault();
+      event.stopPropagation();
       isSlideshowOpen = true;
       return;
     }
     if (shortcutMatches(event, 'close')) {
       event.preventDefault();
+      event.stopPropagation();
       onClose();
       return;
     }
   }
 
-  function toggleFavorite() {
+  function togglePick() {
     if (selectedImage) mark('pick', true);
   }
 
@@ -482,13 +514,6 @@
     zoomTo(zoomScale - 0.5);
   }
 
-  function resetAll() {
-    zoomScale = 1.0;
-    offsetX = 0;
-    offsetY = 0;
-    activeFilter = 'none';
-  }
-
   // Mouse Dragging handlers
   function handleMouseDown(e: MouseEvent) {
     if (zoomScale <= 1.0) return;
@@ -653,20 +678,6 @@
     }
   }
 
-  // Filter style string builder
-  const filterStyle = $derived.by(() => {
-    switch (activeFilter) {
-      case 'grayscale':
-        return 'grayscale(100%)';
-      case 'sepia':
-        return 'sepia(100%)';
-      case 'invert':
-        return 'invert(100%)';
-      default:
-        return '';
-    }
-  });
-
   // Effects for reactivity
   $effect(() => {
     const open = selectedImage != null;
@@ -678,7 +689,6 @@
     if (selectedImage) {
       imageLoaded = false;
       imageError = false;
-      activeFilter = 'none';
       if (!untrack(() => zoomLocked)) {
         resetZoom();
       }
@@ -849,45 +859,38 @@
 />
 
 {#if selectedImage}
+  <!-- svelte-ignore a11y_click_events_have_key_events -->
   <div
-    class="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4 backdrop-blur-3xl transition-colors duration-500"
+    class="fixed inset-0 z-50 flex items-center justify-center bg-[#0e0e0e] p-0"
     role="dialog"
     aria-modal="true"
     aria-label="Image preview"
     tabindex="-1"
     onclick={handleBackdropClick}
-    onkeydown={handleKeydown}
     onmousemove={resetUITimer}
     onmouseleave={handleMouseLeave}
     in:fade={{ duration: 200 }}
     out:fade={{ duration: 150 }}
   >
-    <!-- Close button & top controls -->
-    <div
-      class={`absolute right-4 top-4 z-20 transition-opacity duration-300 ${
+    <!-- Close button: distinct from cull actions, only closes the viewer -->
+    <button
+      type="button"
+      class={`absolute right-3 top-3 z-20 inline-flex h-8 w-8 items-center justify-center rounded-md border border-[#2e2e2e] bg-[#1c1c1c]/95 text-[#ededed] transition-opacity duration-300 hover:bg-[#2e2e2e] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c4a574] ${
         showUI ? 'opacity-100' : 'pointer-events-none opacity-0'
       }`}
+      onclick={onClose}
+      aria-label="Close viewer (Esc)"
+      title="Close viewer (Esc)"
     >
-      <Button
-        variant="ghost"
-        size="icon"
-        class="h-12 w-12 rounded-full bg-black/50 text-white hover:bg-black/70 focus:ring-2 focus:ring-white/50"
-        onclick={onClose}
-        aria-label="Close preview"
-      >
-        <X size={20} />
-      </Button>
-    </div>
+      <X size={16} />
+    </button>
 
-    <!-- Main modal content -->
+    <!-- Main modal content: full-bleed loupe stage -->
+    <!-- svelte-ignore a11y_click_events_have_key_events -->
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
-      class="relative flex h-full max-h-[95vh] w-full max-w-7xl flex-col bg-white/10"
-      in:scaleTransition={{ duration: 200, start: 0.95 }}
-      out:scaleTransition={{ duration: 150, start: 0.95 }}
+      class="relative flex h-full w-full flex-col"
       onclick={(e) => e.stopPropagation()}
-      onkeydown={handleKeydown}
-      role="button"
-      tabindex="0"
     >
       <!-- Image container -->
       <div
@@ -898,31 +901,29 @@
         ontouchstart={handleTouchStart}
         ontouchmove={handleTouchMove}
         ontouchend={handleTouchEnd}
-        class="relative flex flex-1 cursor-default select-none items-center justify-center overflow-hidden rounded-lg"
+        class="relative flex flex-1 cursor-default select-none items-center justify-center overflow-hidden"
       >
         <!-- Loading spinner -->
         {#if viewerSrc && !imageLoaded && !imageError}
-          <div
-            class="absolute inset-0 flex items-center justify-center bg-black/20 backdrop-blur-sm"
-          >
+          <div class="absolute inset-0 flex items-center justify-center">
             <div
-              class="h-12 w-12 animate-spin rounded-full border-b-2 border-white"
+              class="h-12 w-12 animate-spin rounded-full border-2 border-[#2e2e2e] border-b-[#ededed]"
             ></div>
           </div>
         {/if}
 
         <!-- Error state -->
         {#if !viewerSrc || imageError}
-          <div
-            class="absolute inset-0 flex items-center justify-center bg-black/20 backdrop-blur-sm"
-          >
-            <div class="text-center text-white">
+          <div class="absolute inset-0 flex items-center justify-center">
+            <div
+              class="rounded-md border border-[#2e2e2e] bg-[#1c1c1c] px-6 py-4 text-center text-[#ededed]"
+            >
               <div class="mb-2 text-lg">
                 {viewerSrc
                   ? 'Failed to load image'
                   : UNSUPPORTED_FORMAT_MESSAGE}
               </div>
-              <div class="text-sm text-white/70">{fileName}</div>
+              <div class="text-sm text-[#9a9a9a]">{fileName}</div>
             </div>
           </div>
         {/if}
@@ -932,7 +933,7 @@
           <img
             src={blurSrc}
             alt=""
-            class={`absolute inset-0 h-full w-full rounded-lg object-contain blur-md transition-opacity duration-500 ${
+            class={`absolute inset-0 h-full w-full object-contain blur-md transition-opacity duration-500 ${
               imageError ? 'opacity-50' : 'opacity-20'
             }`}
           />
@@ -947,19 +948,17 @@
             src={viewerSrc}
             alt={fileName}
             draggable="false"
-            class={`relative z-10 max-h-full max-w-full rounded-lg object-contain shadow-2xl transition-opacity duration-300 ${
+            class={`relative z-10 max-h-full max-w-full object-contain transition-opacity duration-300 ${
               imageLoaded
                 ? cullFlag === 'rejected'
                   ? 'opacity-50'
                   : 'opacity-100'
                 : 'opacity-0'
             } ${zoomScale > 1.0 ? 'cursor-grab' : 'cursor-default'} ${isDragging || isTouchDragging ? 'cursor-grabbing' : ''}`}
-            style="filter: drop-shadow(0 25px 25px rgb(0 0 0 / 0.5)) {filterStyle
-              ? ' ' + filterStyle
-              : ''}; transform: translate({offsetX}px, {offsetY}px) scale({zoomScale}); transition: {isDragging ||
+            style="transform: translate({offsetX}px, {offsetY}px) scale({zoomScale}); transition: {isDragging ||
             isTouchDragging
               ? 'none'
-              : 'transform 0.15s ease-out, filter 0.2s ease-in-out'}; transform-origin: center center;"
+              : 'transform 0.15s ease-out'}; transform-origin: center center;"
             onload={handleImageLoad}
             onerror={handleImageError}
             onmousedown={handleMouseDown}
@@ -967,14 +966,54 @@
           />
         {/if}
 
+        <!-- Persistent cull status badge (visible even when the HUD hides) -->
+        {#if cullFlag === 'picked'}
+          <div
+            class="pointer-events-none absolute left-3 top-3 z-20 flex items-center gap-1.5 rounded-md border border-[#2e2e2e] bg-[#1c1c1c]/95 px-2.5 py-1 text-xs font-medium text-[#d45959]"
+          >
+            <Flag size={13} class="fill-[#d45959]" />
+            Picked
+          </div>
+        {:else if cullFlag === 'rejected'}
+          <div
+            class="pointer-events-none absolute left-3 top-3 z-20 flex items-center gap-1.5 rounded-md border border-[#2e2e2e] bg-[#1c1c1c]/95 px-2.5 py-1 text-xs font-medium text-[#9a9a9a]"
+          >
+            <X size={13} />
+            Rejected
+          </div>
+        {/if}
+
+        <!-- Brief centered feedback whenever a mark runs -->
+        {#if markFeedback}
+          <div
+            class="pointer-events-none absolute inset-0 z-30 flex items-center justify-center"
+            in:fade={{ duration: 120 }}
+            out:fade={{ duration: 180 }}
+          >
+            <div
+              class="flex items-center gap-2 rounded-md border border-[#2e2e2e] bg-[#1c1c1c]/95 px-4 py-2 text-sm font-medium text-[#ededed]"
+            >
+              {#if markFeedback.kind === 'pick'}
+                <Flag size={16} class="fill-[#d45959] text-[#d45959]" />
+                <span class="text-[#d45959]">{markFeedback.label}</span>
+              {:else if markFeedback.kind === 'reject'}
+                <X size={16} />
+                <span>{markFeedback.label}</span>
+              {:else}
+                <span>{markFeedback.label}</span>
+              {/if}
+            </div>
+          </div>
+        {/if}
+
         <!-- Info Panel Overlay -->
         <div
-          class={`absolute bottom-0 right-0 top-0 z-30 w-72 transform overflow-y-auto border-l border-border bg-background/95 p-6 text-sm text-foreground shadow-2xl backdrop-blur-xl transition-transform duration-300 ease-in-out ${
+          class={`absolute bottom-0 right-0 top-0 z-30 w-72 transform overflow-y-auto border-l border-[#2e2e2e] bg-[#1c1c1c] p-6 text-sm text-[#ededed] transition-transform duration-300 ease-in-out ${
             showInfo ? 'translate-x-0' : 'translate-x-full'
           }`}
         >
           <div
-            class="mb-4 flex items-center justify-between border-b border-border pb-2"
+            class="mb-4 flex items-center justify-between border-b border-[#2e2e2e] pb-2"
           >
             <h3 class="flex items-center gap-2 text-lg font-semibold">
               <Info size={18} /> Info
@@ -982,7 +1021,7 @@
             <Button
               variant="ghost"
               size="icon"
-              class="h-8 w-8 text-muted-foreground hover:text-foreground"
+              class="h-8 w-8 text-[#9a9a9a] hover:text-[#ededed] focus-visible:ring-1 focus-visible:ring-[#c4a574]"
               onclick={toggleInfo}
             >
               <X size={16} />
@@ -992,7 +1031,7 @@
           <div class="space-y-4">
             <div>
               <p
-                class="text-xs font-medium uppercase tracking-wider text-muted-foreground"
+                class="text-xs font-medium uppercase tracking-wider text-[#9a9a9a]"
               >
                 File Name
               </p>
@@ -1002,7 +1041,7 @@
             <div class="grid grid-cols-2 gap-4">
               <div>
                 <p
-                  class="text-xs font-medium uppercase tracking-wider text-muted-foreground"
+                  class="text-xs font-medium uppercase tracking-wider text-[#9a9a9a]"
                 >
                   Size
                 </p>
@@ -1010,7 +1049,7 @@
               </div>
               <div>
                 <p
-                  class="text-xs font-medium uppercase tracking-wider text-muted-foreground"
+                  class="text-xs font-medium uppercase tracking-wider text-[#9a9a9a]"
                 >
                   Format
                 </p>
@@ -1022,7 +1061,7 @@
 
             <div>
               <p
-                class="text-xs font-medium uppercase tracking-wider text-muted-foreground"
+                class="text-xs font-medium uppercase tracking-wider text-[#9a9a9a]"
               >
                 Resolution
               </p>
@@ -1040,7 +1079,7 @@
             {#if selectedImage.exif?.camera}
               <div>
                 <p
-                  class="text-xs font-medium uppercase tracking-wider text-muted-foreground"
+                  class="text-xs font-medium uppercase tracking-wider text-[#9a9a9a]"
                 >
                   Camera
                 </p>
@@ -1051,7 +1090,7 @@
             {#if selectedImage.exif?.lens}
               <div>
                 <p
-                  class="text-xs font-medium uppercase tracking-wider text-muted-foreground"
+                  class="text-xs font-medium uppercase tracking-wider text-[#9a9a9a]"
                 >
                   Lens
                 </p>
@@ -1064,7 +1103,7 @@
                 {#if selectedImage.exif?.focal_length}
                   <div>
                     <p
-                      class="text-xs font-medium uppercase tracking-wider text-muted-foreground"
+                      class="text-xs font-medium uppercase tracking-wider text-[#9a9a9a]"
                     >
                       Focal Length
                     </p>
@@ -1074,7 +1113,7 @@
                 {#if selectedImage.exif?.aperture}
                   <div>
                     <p
-                      class="text-xs font-medium uppercase tracking-wider text-muted-foreground"
+                      class="text-xs font-medium uppercase tracking-wider text-[#9a9a9a]"
                     >
                       Aperture
                     </p>
@@ -1084,7 +1123,7 @@
                 {#if selectedImage.exif?.shutter}
                   <div>
                     <p
-                      class="text-xs font-medium uppercase tracking-wider text-muted-foreground"
+                      class="text-xs font-medium uppercase tracking-wider text-[#9a9a9a]"
                     >
                       Shutter
                     </p>
@@ -1094,7 +1133,7 @@
                 {#if selectedImage.exif?.iso}
                   <div>
                     <p
-                      class="text-xs font-medium uppercase tracking-wider text-muted-foreground"
+                      class="text-xs font-medium uppercase tracking-wider text-[#9a9a9a]"
                     >
                       ISO
                     </p>
@@ -1107,7 +1146,7 @@
             {#if selectedImage.exif?.date}
               <div>
                 <p
-                  class="text-xs font-medium uppercase tracking-wider text-muted-foreground"
+                  class="text-xs font-medium uppercase tracking-wider text-[#9a9a9a]"
                 >
                   Date Taken
                 </p>
@@ -1118,7 +1157,7 @@
             {#if selectedImage.exif?.orientation}
               <div>
                 <p
-                  class="text-xs font-medium uppercase tracking-wider text-muted-foreground"
+                  class="text-xs font-medium uppercase tracking-wider text-[#9a9a9a]"
                 >
                   Orientation
                 </p>
@@ -1128,7 +1167,7 @@
 
             <div>
               <p
-                class="text-xs font-medium uppercase tracking-wider text-muted-foreground"
+                class="text-xs font-medium uppercase tracking-wider text-[#9a9a9a]"
               >
                 Date Modified
               </p>
@@ -1143,49 +1182,48 @@
         </div>
       </div>
 
-      <!-- Floating Modal Controls (Pagination style) -->
-      <ImageModalControls
-        {showUI}
-        {currentIndex}
-        totalPhotos={photoSource.length}
-        {canShowPrevious}
-        {canShowNext}
-        onPrevious={showPrevious}
-        onNext={showNext}
-        {zoomScale}
-        {zoomDisplayLabel}
-        {isOneToOne}
-        {isFitted}
-        onZoomIn={zoomIn}
-        onZoomOut={zoomOut}
-        onResetZoom={resetZoom}
-        onToggleZoomOneToOne={toggleZoomOneToOne}
-        {zoomLocked}
-        onToggleZoomLock={toggleZoomLock}
-        {maxZoom}
-        {activeFilter}
-        onFilterChange={(f) => (activeFilter = f)}
-        onResetAll={resetAll}
-        {isFavourite}
-        isRejected={cullFlag === 'rejected'}
-        onToggleFavorite={toggleFavorite}
-        onToggleReject={toggleReject}
-        {showInfo}
-        onToggleInfo={toggleInfo}
-        onStartSlideshow={() => (isSlideshowOpen = true)}
-      />
-
+      <!-- Bottom HUD + filename: overlay so the image keeps 100% height -->
       <div
-        class={`transition-opacity duration-300 ${
+        class={`absolute bottom-3 left-1/2 z-20 flex -translate-x-1/2 flex-col items-center gap-1 transition-opacity duration-300 ${
           showUI ? 'opacity-100' : 'pointer-events-none opacity-0'
         }`}
       >
+        <ImageModalControls
+          {showUI}
+          {currentIndex}
+          totalPhotos={photoSource.length}
+          {canShowPrevious}
+          {canShowNext}
+          onPrevious={showPrevious}
+          onNext={showNext}
+          {zoomScale}
+          {zoomDisplayLabel}
+          {isOneToOne}
+          {isFitted}
+          onZoomIn={zoomIn}
+          onZoomOut={zoomOut}
+          onResetZoom={resetZoom}
+          onToggleZoomOneToOne={toggleZoomOneToOne}
+          {zoomLocked}
+          onToggleZoomLock={toggleZoomLock}
+          {maxZoom}
+          isPicked={cullFlag === 'picked'}
+          isRejected={cullFlag === 'rejected'}
+          onTogglePick={togglePick}
+          onToggleReject={toggleReject}
+          onUnflag={() => mark('unflag', true)}
+          {showInfo}
+          onToggleInfo={toggleInfo}
+          onStartSlideshow={() => (isSlideshowOpen = true)}
+        />
+
         <div class="flex items-center justify-center gap-2">
           <Filename name={fileName} />
           {#if cullFlag === 'picked'}
-            <span class="text-xs font-medium text-red-300">Picked</span>
+            <span class="mt-2 text-xs font-medium text-[#d45959]">Picked</span>
           {:else if cullFlag === 'rejected'}
-            <span class="text-xs font-medium text-white/60">Rejected</span>
+            <span class="mt-2 text-xs font-medium text-[#9a9a9a]">Rejected</span
+            >
           {/if}
         </div>
       </div>

@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { Button } from '$lib/components/ui/button';
   import { cn } from '$lib/utils';
   import { fade } from 'svelte/transition';
   import ArrowLeft from '@lucide/svelte/icons/arrow-left';
@@ -13,6 +12,7 @@
   import X from '@lucide/svelte/icons/x';
   import Lock from '@lucide/svelte/icons/lock';
   import LockOpen from '@lucide/svelte/icons/lock-open';
+  import Undo2 from '@lucide/svelte/icons/undo-2';
 
   let {
     currentIndex,
@@ -32,13 +32,11 @@
     zoomLocked = false,
     onToggleZoomLock,
     maxZoom = 5.0,
-    activeFilter,
-    onFilterChange,
-    onResetAll,
-    isFavourite,
+    isPicked,
     isRejected = false,
-    onToggleFavorite,
+    onTogglePick,
     onToggleReject,
+    onUnflag,
     showInfo,
     onToggleInfo,
     onStartSlideshow,
@@ -61,249 +59,205 @@
     zoomLocked?: boolean;
     onToggleZoomLock?: () => void;
     maxZoom?: number;
-    activeFilter: 'none' | 'grayscale' | 'sepia' | 'invert';
-    onFilterChange: (filter: 'none' | 'grayscale' | 'sepia' | 'invert') => void;
-    onResetAll: () => void;
-    isFavourite: boolean;
+    isPicked: boolean;
     isRejected?: boolean;
-    onToggleFavorite: () => void;
+    onTogglePick: () => void;
     onToggleReject?: () => void;
+    onUnflag: () => void;
     showInfo: boolean;
     onToggleInfo: () => void;
     onStartSlideshow?: () => void;
     showUI?: boolean;
   } = $props();
 
-  const filters = [
-    { id: 'none', label: 'Normal' },
-    { id: 'grayscale', label: 'B&W' },
-    { id: 'sepia', label: 'Sepia' },
-    { id: 'invert', label: 'Invert' },
-  ] as const;
+  const buttonClass =
+    'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-[#9a9a9a] transition-colors hover:bg-[#2e2e2e] hover:text-[#ededed] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c4a574] disabled:pointer-events-none disabled:opacity-40';
+  const activeButtonClass =
+    'bg-[#2e2e2e] text-[#ededed] hover:bg-[#2e2e2e] hover:text-[#ededed]';
 </script>
 
 <div
-  class={`mt-2 flex shrink-0 flex-col items-center justify-center transition-opacity duration-300 ${
+  class={`flex shrink-0 flex-col items-center justify-center transition-opacity duration-300 ${
     showUI ? 'opacity-100' : 'pointer-events-none opacity-0'
   }`}
 >
   <div
-    class="flex flex-wrap items-center justify-center gap-1.5 rounded-full border border-white/10 bg-black/65 px-3 py-1.5 text-white shadow-2xl backdrop-blur-xl sm:gap-2"
+    class="flex flex-wrap items-center justify-center gap-3 rounded-md border border-[#2e2e2e] bg-[#1c1c1c]/95 px-2.5 py-1 text-[#ededed]"
   >
-    <!-- Previous image button -->
-    <Button
-      variant="ghost"
-      size="icon"
-      disabled={!canShowPrevious}
-      onclick={onPrevious}
-      class={cn(
-        'h-9 w-9 rounded-full text-white transition-all hover:bg-white/15 disabled:opacity-30',
-        !canShowPrevious && 'cursor-not-allowed',
-      )}
-      aria-label="Previous image (Left Arrow)"
-    >
-      <ArrowLeft size={18} />
-    </Button>
+    <!-- Left cluster: navigation -->
+    <div class="flex items-center gap-1">
+      <button
+        type="button"
+        disabled={!canShowPrevious}
+        onclick={onPrevious}
+        class={buttonClass}
+        aria-label="Previous image (Left Arrow)"
+        title="Previous image (Left Arrow)"
+      >
+        <ArrowLeft size={16} />
+      </button>
 
-    <!-- Image counter -->
-    <div
-      class="select-none px-2 text-xs font-medium tabular-nums text-white/90 sm:text-sm"
-    >
-      {currentIndex + 1} / {totalPhotos}
+      <div
+        class="select-none px-1 text-xs font-medium tabular-nums text-[#9a9a9a]"
+      >
+        {currentIndex + 1} / {totalPhotos}
+      </div>
+
+      <button
+        type="button"
+        disabled={!canShowNext}
+        onclick={onNext}
+        class={buttonClass}
+        aria-label="Next image (Right Arrow)"
+        title="Next image (Right Arrow)"
+      >
+        <ArrowRight size={16} />
+      </button>
     </div>
 
-    <!-- Next image button -->
-    <Button
-      variant="ghost"
-      size="icon"
-      disabled={!canShowNext}
-      onclick={onNext}
-      class={cn(
-        'h-9 w-9 rounded-full text-white transition-all hover:bg-white/15 disabled:opacity-30',
-        !canShowNext && 'cursor-not-allowed',
-      )}
-      aria-label="Next image (Right Arrow)"
-    >
-      <ArrowRight size={18} />
-    </Button>
+    <div class="h-5 w-px bg-[#2e2e2e]" aria-hidden="true"></div>
 
-    <div class="h-5 w-px bg-white/20"></div>
-
-    <!-- Zoom Out button -->
-    <Button
-      variant="ghost"
-      size="icon"
-      disabled={zoomScale <= 1.0}
-      onclick={onZoomOut}
-      class="h-9 w-9 rounded-full text-white transition-all hover:bg-white/15 disabled:opacity-30"
-      aria-label="Zoom out (Ctrl -)"
-    >
-      <ZoomOut size={16} />
-    </Button>
-
-    <!-- Zoom readout (click to toggle Fit / true 1:1) -->
-    <button
-      type="button"
-      onclick={() =>
-        onToggleZoomOneToOne ? onToggleZoomOneToOne() : onResetZoom()}
-      title={isOneToOne
-        ? 'True 1:1 pixels — click to fit image (Z)'
-        : isFitted
-          ? 'Fit to window — click for true 1:1 pixels (Z)'
-          : `Current zoom: ${zoomDisplayLabel ?? `${Math.round(zoomScale * 100)}%`} (Z)`}
-      aria-label={`Zoom: ${zoomDisplayLabel ?? `${Math.round(zoomScale * 100)}%`}. ${
-        isOneToOne ? 'Switch to fit' : 'Switch to true 1:1 zoom'
-      }`}
-      aria-pressed={isOneToOne}
-      class="min-w-[42px] cursor-pointer select-none rounded-full px-1.5 text-center text-xs font-semibold tabular-nums text-white/90 transition-colors hover:bg-white/10 hover:text-white"
-    >
-      {zoomDisplayLabel ?? `${Math.round(zoomScale * 100)}%`}
-    </button>
-
-    <!-- Zoom In button -->
-    <Button
-      variant="ghost"
-      size="icon"
-      disabled={zoomScale >= maxZoom}
-      onclick={onZoomIn}
-      class="h-9 w-9 rounded-full text-white transition-all hover:bg-white/15 disabled:opacity-30"
-      aria-label="Zoom in (Ctrl +)"
-    >
-      <ZoomIn size={16} />
-    </Button>
-
-    {#if onToggleZoomLock}
-      <Button
-        variant="ghost"
-        size="icon"
-        onclick={onToggleZoomLock}
+    <!-- Center cluster: cull actions first -->
+    <div class="flex items-center gap-1">
+      <button
+        type="button"
+        onclick={onTogglePick}
         class={cn(
-          'h-9 w-9 rounded-full transition-all',
-          zoomLocked
-            ? 'bg-white/25 text-white hover:bg-white/30'
-            : 'text-white/80 hover:bg-white/15 hover:text-white',
+          buttonClass,
+          isPicked &&
+            'bg-[#2e2e2e] text-[#d45959] hover:bg-[#2e2e2e] hover:text-[#d45959]',
         )}
-        aria-label={zoomLocked
-          ? 'Unlock zoom across photos'
-          : 'Lock zoom across photos'}
-        aria-pressed={zoomLocked}
-        title={zoomLocked
-          ? 'Zoom locked across photos — click to unlock'
-          : 'Keep zoom and pan when stepping through photos'}
+        aria-label={isPicked ? 'Unflag pick (P)' : 'Pick (P)'}
+        aria-pressed={isPicked}
+        title={isPicked ? 'Picked (P)' : 'Pick (P)'}
       >
-        {#if zoomLocked}
-          <Lock size={16} />
-        {:else}
-          <LockOpen size={16} />
-        {/if}
-      </Button>
-    {/if}
+        <Flag size={16} class={isPicked ? 'fill-[#d45959]' : ''} />
+      </button>
 
-    <div class="h-5 w-px bg-white/20"></div>
+      <button
+        type="button"
+        onclick={onToggleReject}
+        class={cn(buttonClass, isRejected && activeButtonClass)}
+        aria-label={isRejected ? 'Unflag reject (X)' : 'Reject (X)'}
+        aria-pressed={isRejected}
+        title={isRejected ? 'Rejected (X)' : 'Reject (X)'}
+      >
+        <X size={16} />
+      </button>
 
-    <!-- Segmented Filter Pills -->
-    <div class="flex items-center rounded-full bg-white/10 p-0.5">
-      {#each filters as f}
+      <button
+        type="button"
+        onclick={onUnflag}
+        disabled={!isPicked && !isRejected}
+        class={buttonClass}
+        aria-label="Unflag (U)"
+        title="Unflag (U)"
+      >
+        <Undo2 size={16} />
+      </button>
+    </div>
+
+    <div class="h-5 w-px bg-[#2e2e2e]" aria-hidden="true"></div>
+
+    <!-- Right cluster: zoom, info, slideshow -->
+    <div class="flex items-center gap-1">
+      <button
+        type="button"
+        disabled={zoomScale <= 1.0}
+        onclick={onZoomOut}
+        class={buttonClass}
+        aria-label="Zoom out (Ctrl -)"
+        title="Zoom out (Ctrl -)"
+      >
+        <ZoomOut size={15} />
+      </button>
+
+      <button
+        type="button"
+        onclick={() =>
+          onToggleZoomOneToOne ? onToggleZoomOneToOne() : onResetZoom()}
+        title={isOneToOne
+          ? 'True 1:1 pixels — click to fit image (Z)'
+          : isFitted
+            ? 'Fit to window — click for true 1:1 pixels (Z)'
+            : `Current zoom: ${zoomDisplayLabel ?? `${Math.round(zoomScale * 100)}%`} (Z)`}
+        aria-label={`Zoom: ${zoomDisplayLabel ?? `${Math.round(zoomScale * 100)}%`}. ${
+          isOneToOne ? 'Switch to fit' : 'Switch to true 1:1 zoom'
+        }`}
+        aria-pressed={isOneToOne}
+        class="inline-flex h-7 min-w-[42px] cursor-pointer select-none items-center justify-center rounded-sm px-1.5 text-center text-xs font-medium tabular-nums text-[#ededed] transition-colors hover:bg-[#2e2e2e] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c4a574]"
+      >
+        {zoomDisplayLabel ?? `${Math.round(zoomScale * 100)}%`}
+      </button>
+
+      <button
+        type="button"
+        disabled={zoomScale >= maxZoom}
+        onclick={onZoomIn}
+        class={buttonClass}
+        aria-label="Zoom in (Ctrl +)"
+        title="Zoom in (Ctrl +)"
+      >
+        <ZoomIn size={15} />
+      </button>
+
+      {#if onToggleZoomLock}
         <button
           type="button"
-          onclick={() => onFilterChange(f.id)}
-          class={`rounded-full px-2.5 py-1 text-xs font-medium transition-all ${
-            activeFilter === f.id
-              ? 'bg-white font-semibold text-black shadow-sm'
-              : 'text-white/70 hover:text-white'
-          }`}
-          aria-pressed={activeFilter === f.id}
+          onclick={onToggleZoomLock}
+          class={cn(buttonClass, zoomLocked && activeButtonClass)}
+          aria-label={zoomLocked
+            ? 'Unlock zoom across photos'
+            : 'Lock zoom across photos'}
+          aria-pressed={zoomLocked}
+          title={zoomLocked
+            ? 'Zoom locked across photos — click to unlock'
+            : 'Keep zoom and pan when stepping through photos'}
         >
-          {f.label}
+          {#if zoomLocked}
+            <Lock size={15} />
+          {:else}
+            <LockOpen size={15} />
+          {/if}
         </button>
-      {/each}
-    </div>
+      {/if}
 
-    <!-- Conditional Reset Button -->
-    {#if zoomScale > 1.0 || activeFilter !== 'none'}
-      <div
-        class="flex items-center gap-1.5 sm:gap-2"
-        in:fade={{ duration: 150 }}
-      >
-        <div class="h-5 w-px bg-white/20"></div>
-        <Button
-          variant="ghost"
-          size="sm"
-          onclick={onResetAll}
-          class="h-8 gap-1.5 rounded-full bg-amber-500/20 px-2.5 text-xs font-semibold text-amber-300 transition-all hover:bg-amber-500/30 hover:text-amber-200"
-          aria-label="Reset zoom and filters"
+      {#if zoomScale > 1.0}
+        <button
+          type="button"
+          onclick={onResetZoom}
+          class="inline-flex h-7 items-center gap-1 rounded-sm px-2 text-xs font-medium text-[#ededed] transition-colors hover:bg-[#2e2e2e] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c4a574]"
+          aria-label="Reset zoom"
+          title="Reset zoom"
+          in:fade={{ duration: 150 }}
         >
           <RotateCcw size={13} />
           <span>Reset</span>
-        </Button>
-      </div>
-    {/if}
+        </button>
+      {/if}
 
-    <div class="h-5 w-px bg-white/20"></div>
-
-    <!-- Pick toggle button -->
-    <Button
-      variant="ghost"
-      size="icon"
-      onclick={onToggleFavorite}
-      class={cn(
-        'h-9 w-9 rounded-full transition-all duration-200',
-        isFavourite
-          ? 'bg-red-500/20 text-red-400 hover:bg-red-500/30'
-          : 'text-white/80 hover:bg-white/15 hover:text-red-400',
-      )}
-      aria-label={isFavourite ? 'Unflag pick (P)' : 'Pick (P)'}
-      aria-pressed={isFavourite}
-    >
-      <Flag size={18} class={isFavourite ? 'fill-current' : ''} />
-    </Button>
-
-    <Button
-      variant="ghost"
-      size="icon"
-      onclick={onToggleReject}
-      class={cn(
-        'h-9 w-9 rounded-full transition-all duration-200',
-        isRejected
-          ? 'bg-white/20 text-white hover:bg-white/30'
-          : 'text-white/80 hover:bg-white/15 hover:text-white',
-      )}
-      aria-label={isRejected ? 'Unflag reject (X)' : 'Reject (X)'}
-      aria-pressed={isRejected}
-    >
-      <X size={16} />
-    </Button>
-
-    <!-- Info toggle button -->
-    <Button
-      variant="ghost"
-      size="icon"
-      onclick={onToggleInfo}
-      class={cn(
-        'h-9 w-9 rounded-full transition-all duration-200',
-        showInfo
-          ? 'bg-white/25 text-white'
-          : 'text-white/80 hover:bg-white/15 hover:text-white',
-      )}
-      aria-label="Toggle info panel (I)"
-      aria-pressed={showInfo}
-    >
-      <Info size={16} />
-    </Button>
-
-    <!-- Start Slideshow button -->
-    {#if onStartSlideshow}
-      <div class="h-5 w-px bg-white/20"></div>
-      <Button
-        variant="ghost"
-        size="icon"
-        onclick={onStartSlideshow}
-        class="h-9 w-9 rounded-full text-white/80 transition-all duration-200 hover:bg-white/15 hover:text-white"
-        aria-label="Start slideshow (S)"
-        title="Start slideshow (S)"
+      <button
+        type="button"
+        onclick={onToggleInfo}
+        class={cn(buttonClass, showInfo && activeButtonClass)}
+        aria-label="Toggle info panel (I)"
+        aria-pressed={showInfo}
+        title="Toggle info panel (I)"
       >
-        <Play size={15} class="fill-current" />
-      </Button>
-    {/if}
+        <Info size={15} />
+      </button>
+
+      {#if onStartSlideshow}
+        <button
+          type="button"
+          onclick={onStartSlideshow}
+          class={buttonClass}
+          aria-label="Start slideshow (S)"
+          title="Start slideshow (S)"
+        >
+          <Play size={14} class="fill-current" />
+        </button>
+      {/if}
+    </div>
   </div>
 </div>
