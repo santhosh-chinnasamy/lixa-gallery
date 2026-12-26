@@ -28,7 +28,9 @@ All of this stays in the app's local data/log directories on your computer
   paths recorded in the database stay on your device.
 - **Thumbnail and preview cache** — small WebP thumbnails/previews generated
   on your device so the grid and viewer load quickly, plus your local
-  settings/preferences.
+  settings/preferences (including per-folder session resume state in local
+  storage: folder path, last viewed photo path, filter/sort, and cull counts,
+  capped to the 25 most recent folders).
 - **Capped in-memory / crash logs** — recent log lines are kept in a capped
   in-memory buffer (up to 2 MB / 2,000 entries). A session log is written
   only on demand, and crash dumps are kept to the most recent few files on
