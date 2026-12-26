@@ -2,96 +2,130 @@
 @tailwind components;
 @tailwind utilities;
 
-@font-face {
-  font-family: Inter;
-  src: url('./assets/fonts/Inter.ttf');
-}
-
 @layer base {
   :root {
     color-scheme: light;
-    --background: 0 0% 100%;
-    --foreground: 222.2 84% 4.9%;
 
-    --muted: 210 40% 96.1%;
-    --muted-foreground: 215.4 16.3% 46.9%;
+    /* Workbench system UI face (no bundled web font). */
+    --font-ui:
+      system-ui, -apple-system, 'Segoe UI', 'Ubuntu', 'Cantarell', 'Noto Sans',
+      sans-serif;
+
+    /* Workbench surfaces and ink (light). */
+    --bg-app: #f3f3f3;
+    --bg-chrome: #ebebeb;
+    --bg-elevated: #ffffff;
+    --bg-well: #dcdcdc;
+    --border-strong: #bababa;
+    --fg: #1a1a1a;
+    --fg-muted: #5c5c5c;
+    --fg-faint: #757575;
+    --wb-accent: #8a6a3d;
+    --wb-accent-fg: #ffffff;
+    --pick: #c23b3b;
+    --focus-ring: 0 0 0 2px #f3f3f3, 0 0 0 4px #8a6a3d;
+
+    /* shadcn HSL tokens remapped to the Workbench palette. */
+    --background: 0 0% 95%;
+    --foreground: 0 0% 10%;
+
+    --muted: 0 0% 90%;
+    --muted-foreground: 0 0% 36%;
 
     --popover: 0 0% 100%;
-    --popover-foreground: 222.2 84% 4.9%;
+    --popover-foreground: 0 0% 10%;
 
-    --card: 0 0% 100%;
-    --card-foreground: 222.2 84% 4.9%;
+    --card: 0 0% 92%;
+    --card-foreground: 0 0% 10%;
 
-    --border: 214.3 31.8% 91.4%;
-    --input: 214.3 31.8% 91.4%;
+    --border: 0 0% 81%;
+    --input: 0 0% 81%;
 
-    --primary: 222.2 47.4% 11.2%;
-    --primary-foreground: 210 40% 98%;
+    --primary: 35 39% 39%;
+    --primary-foreground: 0 0% 100%;
 
-    --secondary: 210 40% 96.1%;
-    --secondary-foreground: 222.2 47.4% 11.2%;
+    --secondary: 0 0% 90%;
+    --secondary-foreground: 0 0% 10%;
 
-    --accent: 210 40% 96.1%;
-    --accent-foreground: 222.2 47.4% 11.2%;
+    /* Neutral hover surface; brass stays on primary/ring only. */
+    --accent: 0 0% 88%;
+    --accent-foreground: 0 0% 10%;
 
-    --destructive: 0 72.2% 50.6%;
-    --destructive-foreground: 210 40% 98%;
+    --destructive: 0 56% 49%;
+    --destructive-foreground: 0 0% 100%;
 
-    --ring: 222.2 84% 4.9%;
+    --ring: 35 39% 39%;
 
-    --radius: 0.5rem;
+    --radius: 0.25rem;
 
-    --sidebar: oklch(0.985 0 0);
-    --sidebar-foreground: oklch(0.145 0 0);
-    --sidebar-primary: oklch(0.205 0 0);
-    --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.97 0 0);
-    --sidebar-accent-foreground: oklch(0.205 0 0);
-    --sidebar-border: oklch(0.922 0 0);
-    --sidebar-ring: oklch(0.708 0 0);
+    --sidebar: #ebebeb;
+    --sidebar-foreground: #1a1a1a;
+    --sidebar-primary: #8a6a3d;
+    --sidebar-primary-foreground: #ffffff;
+    --sidebar-accent: #e0e0e0;
+    --sidebar-accent-foreground: #1a1a1a;
+    --sidebar-border: #cfcfcf;
+    --sidebar-ring: #8a6a3d;
   }
 
   .dark {
     color-scheme: dark;
     /* Neutral greys for judging photos. No blue cast, and not pure black,
        which makes every frame look brighter than it is. */
-    --background: 0 0% 14%;
+
+    /* Workbench surfaces and ink (dark). */
+    --bg-app: #141414;
+    --bg-chrome: #1c1c1c;
+    --bg-elevated: #242424;
+    --bg-well: #0e0e0e;
+    --border-strong: #3a3a3a;
+    --fg: #ededed;
+    --fg-muted: #9a9a9a;
+    --fg-faint: #6e6e6e;
+    --wb-accent: #c4a574;
+    --wb-accent-fg: #141414;
+    --pick: #d45959;
+    --focus-ring: 0 0 0 2px #141414, 0 0 0 4px #c4a574;
+
+    /* shadcn HSL tokens remapped to the Workbench palette. */
+    --background: 0 0% 8%;
     --foreground: 0 0% 93%;
 
-    --muted: 0 0% 18%;
-    --muted-foreground: 0 0% 64%;
+    --muted: 0 0% 14%;
+    --muted-foreground: 0 0% 60%;
 
-    --popover: 0 0% 16%;
+    --popover: 0 0% 14%;
     --popover-foreground: 0 0% 93%;
 
-    --card: 0 0% 16.5%;
+    --card: 0 0% 11%;
     --card-foreground: 0 0% 93%;
 
-    --border: 0 0% 24%;
-    --input: 0 0% 24%;
+    --border: 0 0% 18%;
+    --input: 0 0% 18%;
 
-    --primary: 0 0% 92%;
-    --primary-foreground: 0 0% 12%;
+    --primary: 37 40% 61%;
+    --primary-foreground: 0 0% 8%;
 
-    --secondary: 0 0% 20%;
+    --secondary: 0 0% 14%;
     --secondary-foreground: 0 0% 93%;
 
-    --accent: 0 0% 22%;
+    /* Neutral hover surface; brass stays on primary/ring only. */
+    --accent: 0 0% 17%;
     --accent-foreground: 0 0% 93%;
 
-    --destructive: 0 62% 46%;
+    --destructive: 0 59% 59%;
     --destructive-foreground: 0 0% 98%;
 
-    --ring: 0 0% 72%;
+    --ring: 37 40% 61%;
 
-    --sidebar: oklch(0.18 0 0);
-    --sidebar-foreground: oklch(0.93 0 0);
-    --sidebar-primary: oklch(0.93 0 0);
-    --sidebar-primary-foreground: oklch(0.16 0 0);
-    --sidebar-accent: oklch(0.24 0 0);
-    --sidebar-accent-foreground: oklch(0.93 0 0);
-    --sidebar-border: oklch(0.28 0 0);
-    --sidebar-ring: oklch(0.55 0 0);
+    --sidebar: #1c1c1c;
+    --sidebar-foreground: #ededed;
+    --sidebar-primary: #c4a574;
+    --sidebar-primary-foreground: #141414;
+    --sidebar-accent: #2b2b2b;
+    --sidebar-accent-foreground: #ededed;
+    --sidebar-border: #2e2e2e;
+    --sidebar-ring: #c4a574;
   }
 }
 
@@ -102,6 +136,22 @@
 
   body {
     @apply bg-background text-foreground;
+    font-family: var(--font-ui);
+  }
+
+  /* Workbench focus ring. Utilities (e.g. focus-visible:ring-*) still win
+     because this lives in the base layer, keeping custom inputs sharp. */
+  :where(
+      a,
+      button,
+      input,
+      textarea,
+      select,
+      summary,
+      [tabindex]
+    ):focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
   }
 }
 
