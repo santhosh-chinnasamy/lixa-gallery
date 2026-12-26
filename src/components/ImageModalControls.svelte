@@ -11,6 +11,8 @@
   import Info from '@lucide/svelte/icons/info';
   import Play from '@lucide/svelte/icons/play';
   import X from '@lucide/svelte/icons/x';
+  import Lock from '@lucide/svelte/icons/lock';
+  import LockOpen from '@lucide/svelte/icons/lock-open';
 
   let {
     currentIndex,
@@ -20,9 +22,16 @@
     onPrevious,
     onNext,
     zoomScale,
+    zoomDisplayLabel,
+    isOneToOne = false,
+    isFitted = false,
     onZoomIn,
     onZoomOut,
     onResetZoom,
+    onToggleZoomOneToOne,
+    zoomLocked = false,
+    onToggleZoomLock,
+    maxZoom = 5.0,
     activeFilter,
     onFilterChange,
     onResetAll,
@@ -42,9 +51,16 @@
     onPrevious: () => void;
     onNext: () => void;
     zoomScale: number;
+    zoomDisplayLabel?: string;
+    isOneToOne?: boolean;
+    isFitted?: boolean;
     onZoomIn: () => void;
     onZoomOut: () => void;
     onResetZoom: () => void;
+    onToggleZoomOneToOne?: () => void;
+    zoomLocked?: boolean;
+    onToggleZoomLock?: () => void;
+    maxZoom?: number;
     activeFilter: 'none' | 'grayscale' | 'sepia' | 'invert';
     onFilterChange: (filter: 'none' | 'grayscale' | 'sepia' | 'invert') => void;
     onResetAll: () => void;
@@ -125,27 +141,63 @@
       <ZoomOut size={16} />
     </Button>
 
-    <!-- Zoom percentage (click to reset zoom) -->
+    <!-- Zoom readout (click to toggle Fit / true 1:1) -->
     <button
       type="button"
-      onclick={onResetZoom}
-      title="Click to reset zoom (Ctrl 0)"
-      class="min-w-[42px] cursor-pointer select-none px-1 text-center text-xs font-semibold tabular-nums text-white/90 transition-colors hover:text-white"
+      onclick={() =>
+        onToggleZoomOneToOne ? onToggleZoomOneToOne() : onResetZoom()}
+      title={isOneToOne
+        ? 'True 1:1 pixels — click to fit image (Z)'
+        : isFitted
+          ? 'Fit to window — click for true 1:1 pixels (Z)'
+          : `Current zoom: ${zoomDisplayLabel ?? `${Math.round(zoomScale * 100)}%`} (Z)`}
+      aria-label={`Zoom: ${zoomDisplayLabel ?? `${Math.round(zoomScale * 100)}%`}. ${
+        isOneToOne ? 'Switch to fit' : 'Switch to true 1:1 zoom'
+      }`}
+      aria-pressed={isOneToOne}
+      class="min-w-[42px] cursor-pointer select-none rounded-full px-1.5 text-center text-xs font-semibold tabular-nums text-white/90 transition-colors hover:bg-white/10 hover:text-white"
     >
-      {Math.round(zoomScale * 100)}%
+      {zoomDisplayLabel ?? `${Math.round(zoomScale * 100)}%`}
     </button>
 
     <!-- Zoom In button -->
     <Button
       variant="ghost"
       size="icon"
-      disabled={zoomScale >= 5.0}
+      disabled={zoomScale >= maxZoom}
       onclick={onZoomIn}
       class="h-9 w-9 rounded-full text-white transition-all hover:bg-white/15 disabled:opacity-30"
       aria-label="Zoom in (Ctrl +)"
     >
       <ZoomIn size={16} />
     </Button>
+
+    {#if onToggleZoomLock}
+      <Button
+        variant="ghost"
+        size="icon"
+        onclick={onToggleZoomLock}
+        class={cn(
+          'h-9 w-9 rounded-full transition-all',
+          zoomLocked
+            ? 'bg-white/25 text-white hover:bg-white/30'
+            : 'text-white/80 hover:bg-white/15 hover:text-white',
+        )}
+        aria-label={zoomLocked
+          ? 'Unlock zoom across photos'
+          : 'Lock zoom across photos'}
+        aria-pressed={zoomLocked}
+        title={zoomLocked
+          ? 'Zoom locked across photos — click to unlock'
+          : 'Keep zoom and pan when stepping through photos'}
+      >
+        {#if zoomLocked}
+          <Lock size={16} />
+        {:else}
+          <LockOpen size={16} />
+        {/if}
+      </Button>
+    {/if}
 
     <div class="h-5 w-px bg-white/20"></div>
 

@@ -2,7 +2,12 @@
   import { Button } from '$lib/components/ui/button';
   import * as Card from '$lib/components/ui/card';
   import * as Tabs from '$lib/components/ui/tabs';
-  import { openLogsFolder, getLogDirectory, info } from '$lib/logger';
+  import {
+    openLogsFolder,
+    getLogDirectory,
+    getDiagnosticReport,
+    info,
+  } from '$lib/logger';
   import {
     autoAdvance,
     loadingMode,
@@ -33,6 +38,9 @@
   let logDirPath = $state<string>('');
   let isCopied = $state(false);
   let statusMessage = $state<string>('');
+  let includeFilePaths = $state(false);
+  let isCopyingDiagnostic = $state(false);
+  let diagnosticStatus = $state<string>('');
 
   $effect(() => {
     getLogDirectory()
@@ -70,6 +78,25 @@
       }, 2500);
     } catch (err) {
       statusMessage = 'Failed to copy to clipboard';
+    }
+  }
+
+  async function handleCopyDiagnosticReport() {
+    isCopyingDiagnostic = true;
+    diagnosticStatus = 'Building diagnostic report...';
+    try {
+      const report = await getDiagnosticReport(includeFilePaths);
+      await navigator.clipboard.writeText(report);
+      diagnosticStatus = includeFilePaths
+        ? 'Diagnostic report copied (includes file paths).'
+        : 'Diagnostic report copied — file paths were redacted.';
+    } catch (err) {
+      diagnosticStatus = `Failed to copy diagnostic report: ${err}`;
+    } finally {
+      isCopyingDiagnostic = false;
+      setTimeout(() => {
+        diagnosticStatus = '';
+      }, 6000);
     }
   }
 
@@ -251,6 +278,49 @@
               {/if}
             </div>
 
+            <div class="space-y-2">
+              <div
+                class="text-xs font-semibold uppercase tracking-wider text-muted-foreground"
+              >
+                Diagnostic report
+              </div>
+              <p class="text-xs leading-relaxed text-muted-foreground">
+                Copies a short plain-text report (app version, OS, recent logs)
+                to your clipboard. File paths are scrubbed by default — nothing
+                is sent anywhere.
+              </p>
+              <div class="flex flex-wrap items-center gap-3">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onclick={handleCopyDiagnosticReport}
+                  disabled={isCopyingDiagnostic}
+                  class="flex items-center gap-1.5"
+                  title="Copy diagnostic report"
+                >
+                  <CopyIcon class="h-4 w-4" />
+                  <span>Copy Diagnostic Report</span>
+                </Button>
+                <label
+                  class="flex items-center gap-2 text-xs text-muted-foreground"
+                  for="include-file-paths"
+                >
+                  <input
+                    id="include-file-paths"
+                    type="checkbox"
+                    bind:checked={includeFilePaths}
+                    class="h-4 w-4 accent-primary"
+                  />
+                  <span>Include file paths</span>
+                </label>
+              </div>
+              {#if diagnosticStatus}
+                <p class="text-xs font-medium text-primary">
+                  {diagnosticStatus}
+                </p>
+              {/if}
+            </div>
+
             <div class="rounded-lg border bg-muted/30 p-4">
               <div class="flex items-start gap-3">
                 <InfoIcon
@@ -389,11 +459,24 @@
               <Card.Title>Privacy & Data Storage</Card.Title>
             </div>
           </Card.Header>
-          <Card.Content>
+          <Card.Content class="space-y-2">
             <p class="text-xs leading-relaxed text-muted-foreground">
-              Lixa Gallery operates 100% locally. Photos are never uploaded or
-              synced to external servers. All favorites and thumbnails are saved
-              inside your operating system's local application data directory.
+              Lixa Gallery operates 100% locally with zero network calls by
+              default. Photos are never uploaded or synced to external servers.
+              All favorites and thumbnails are saved inside your operating
+              system's local application data directory.
+            </p>
+            <p class="text-xs leading-relaxed text-muted-foreground">
+              Read the full privacy contract in
+              <a
+                class="font-medium text-primary underline underline-offset-2"
+                href="https://github.com/santhosh-chinnasamy/lixa-gallery/blob/develop/PRIVACY.md"
+                target="_blank"
+                rel="noreferrer"
+              >
+                PRIVACY.md
+              </a>
+              .
             </p>
           </Card.Content>
         </Card.Root>

@@ -238,6 +238,45 @@ pub fn get_log_dir(app_handle: AppHandle) -> Result<String, String> {
     Ok(log_dir.to_string_lossy().to_string())
 }
 
+/// Build a plain-text diagnostic report for pasting into a bug report.
+///
+/// Contains only the app version, OS/architecture, a timestamp, and the
+/// recent in-memory log tail (up to 120 lines). It never includes
+/// environment variables, secrets, or photo contents. Unless the user
+/// explicitly asks to include file paths, log lines are scrubbed: the home
+/// directory becomes `~` and other absolute paths become `<path>`.
+#[tauri::command]
+pub fn build_diagnostic_report(include_paths: Option<bool>) -> Result<String, String> {
+    let include_paths = include_paths.unwrap_or(false);
+    let home_dir = dirs::home_dir().map(|path| path.to_string_lossy().into_owned());
+    let lines = crate::logging::recent_log_lines(120, !include_paths, home_dir.as_deref());
+    let timestamp = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S%.3f%:z");
+
+    let mut report = String::new();
+    report.push_str("Lixa Gallery diagnostic report\n");
+    report.push_str(&format!("App version: {}\n", env!("CARGO_PKG_VERSION")));
+    report.push_str(&format!("OS: {}\n", std::env::consts::OS));
+    report.push_str(&format!("Arch: {}\n", std::env::consts::ARCH));
+    report.push_str(&format!("Generated: {timestamp}\n"));
+    if include_paths {
+        report.push_str("Paths: included (you chose to include file paths)\n");
+    } else {
+        report.push_str(
+            "Paths: redacted (home directory shown as ~; other absolute paths shown as <path>)\n",
+        );
+    }
+    report.push_str("\nRecent logs:\n");
+    if lines.is_empty() {
+        report.push_str("(no recent log lines captured)\n");
+    } else {
+        for line in &lines {
+            report.push_str(line);
+            report.push('\n');
+        }
+    }
+    Ok(report)
+}
+
 /// Ensure a WebP thumbnail exists on disk and return its absolute path.
 /// Used by the Vite grid (`/__lixa_thumb__`) when DB `thumbnail_path` is stale.
 #[tauri::command]
