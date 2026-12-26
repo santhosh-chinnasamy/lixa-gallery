@@ -11,6 +11,7 @@ import {
   recentFolders,
   loadFolderTree,
   loadingMode,
+  restoreSessionForFolder,
 } from '../../stores/galleryStore';
 import { toasts } from '../../stores/toastStore';
 import { get } from 'svelte/store';
@@ -58,6 +59,7 @@ export async function loadPath(folderPath: string, isRoot = true) {
     folderGeneration.set(result.generation);
     photos.set(result.photos);
     currentFolder.set(folderPath);
+    restoreSessionForFolder(folderPath);
     toasts.dismissAll();
     if (isRoot) {
       recentFolders.add(folderPath);

@@ -186,6 +186,24 @@ export const SHORTCUTS: readonly Shortcut[] = [
     contexts: ['favourites'],
   },
   {
+    id: 'undo',
+    label: 'Undo',
+    chords: [
+      ['Ctrl', 'Z'],
+      ['⌘', 'Z'],
+    ],
+    contexts: ['app', 'grid', 'viewer', 'slideshow', 'favourites'],
+  },
+  {
+    id: 'redo',
+    label: 'Redo',
+    chords: [
+      ['Ctrl', 'Shift', 'Z'],
+      ['⌘', 'Shift', 'Z'],
+    ],
+    contexts: ['app', 'grid', 'viewer', 'slideshow', 'favourites'],
+  },
+  {
     id: 'sidebar',
     label: 'Toggle sidebar',
     chords: [
@@ -274,6 +292,16 @@ const MATCHERS: Record<string, (event: KeyboardEvent) => boolean> = {
   repeat: (event) => plainKey(event, 'r'),
   'open-folder': (event) => plainKey(event, 'o'),
   export: (event) => plainKey(event, 'e'),
+  undo: (event) =>
+    (event.metaKey || event.ctrlKey) &&
+    !event.shiftKey &&
+    !event.altKey &&
+    event.key.toLowerCase() === 'z',
+  redo: (event) =>
+    (event.metaKey || event.ctrlKey) &&
+    !event.altKey &&
+    ((event.shiftKey && event.key.toLowerCase() === 'z') ||
+      (!event.shiftKey && event.key.toLowerCase() === 'y')),
   fullscreen: (event) => event.key === 'F11',
   close: (event) => plainKey(event, 'Escape'),
   help: (event) => plainKey(event, '?'),
