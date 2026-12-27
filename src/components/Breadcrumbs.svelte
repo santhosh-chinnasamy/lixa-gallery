@@ -3,34 +3,13 @@
   import { loadSubfolder } from './common/ImageOperations';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import House from '@lucide/svelte/icons/house';
-
-  interface Crumb {
-    name: string;
-    path: string;
-  }
+  import { buildBreadcrumbs } from '../lib/pathMatch';
 
   // Calculate crumbs based on currentFolder and folderTree
   let crumbs = $derived.by(() => {
     if (!$currentFolder || !$folderTree) return [];
 
-    const rootPath = $folderTree.path;
-    const currentPath = $currentFolder;
-
-    if (!currentPath.startsWith(rootPath)) return [];
-
-    const relativePath = currentPath.slice(rootPath.length);
-    const parts = relativePath.split('/').filter((p) => p !== '');
-
-    let result: Crumb[] = [{ name: $folderTree.name, path: $folderTree.path }];
-    let currentBuildingPath = rootPath;
-
-    for (const part of parts) {
-      if (!currentBuildingPath.endsWith('/')) currentBuildingPath += '/';
-      currentBuildingPath += part;
-      result.push({ name: part, path: currentBuildingPath });
-    }
-
-    return result;
+    return buildBreadcrumbs($currentFolder, $folderTree.path, $folderTree.name);
   });
 
   function handleCrumbClick(path: string) {

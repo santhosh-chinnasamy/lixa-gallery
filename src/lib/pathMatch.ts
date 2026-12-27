@@ -41,6 +41,43 @@ export function isPathInsideFolder(
   return file.startsWith(`${folder}/`);
 }
 
+export function buildBreadcrumbs(
+  currentPath: string,
+  rootPath: string,
+  rootName: string,
+): Array<{ name: string; path: string }> {
+  if (!currentPath.trim() || !rootPath.trim()) return [];
+  if (!isPathInsideFolder(currentPath, rootPath)) return [];
+
+  const separator =
+    rootPath.includes('\\') && !rootPath.includes('/') ? '\\' : '/';
+
+  const normalizedRoot = normalizePathForCompare(rootPath);
+  const normalizedCurrent = normalizePathForCompare(currentPath);
+
+  let relativePath = '';
+  if (normalizedCurrent !== normalizedRoot) {
+    relativePath = normalizedRoot.endsWith('/')
+      ? normalizedCurrent.slice(normalizedRoot.length)
+      : normalizedCurrent.slice(normalizedRoot.length + 1);
+  }
+
+  const parts = relativePath.split('/').filter((p) => p !== '');
+
+  const crumbs: Array<{ name: string; path: string }> = [
+    { name: rootName, path: rootPath },
+  ];
+
+  let buildingPath = normalizedRoot.split('/').join(separator);
+  for (const part of parts) {
+    if (!buildingPath.endsWith(separator)) buildingPath += separator;
+    buildingPath += part;
+    crumbs.push({ name: part, path: buildingPath });
+  }
+
+  return crumbs;
+}
+
 export function folderDisplayName(folderPath: string): string {
   const trimmed = folderPath.trim();
   if (!trimmed) return trimmed;
