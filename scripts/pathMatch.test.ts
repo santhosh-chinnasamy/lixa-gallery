@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  buildBreadcrumbs,
   folderDisplayName,
   isPathInsideFolder,
   normalizePathForCompare,
@@ -90,6 +91,101 @@ test('normalizePathForCompare converts and collapses slashes', () => {
     '//server/share/a.jpg',
   );
   assert.equal(normalizePathForCompare(''), '');
+});
+
+test('buildBreadcrumbs builds POSIX breadcrumbs', () => {
+  assert.deepEqual(buildBreadcrumbs('/photos/trip/day1', '/photos', 'Photos'), [
+    { name: 'Photos', path: '/photos' },
+    { name: 'trip', path: '/photos/trip' },
+    { name: 'day1', path: '/photos/trip/day1' },
+  ]);
+  assert.deepEqual(buildBreadcrumbs('/photos', '/photos', 'Photos'), [
+    { name: 'Photos', path: '/photos' },
+  ]);
+  assert.deepEqual(buildBreadcrumbs('/trip/day1', '/', 'Root'), [
+    { name: 'Root', path: '/' },
+    { name: 'trip', path: '/trip' },
+    { name: 'day1', path: '/trip/day1' },
+  ]);
+});
+
+test('buildBreadcrumbs preserves backslash for Windows backslash roots', () => {
+  assert.deepEqual(
+    buildBreadcrumbs('C:\\Photos\\trip\\day1', 'C:\\Photos', 'Photos'),
+    [
+      { name: 'Photos', path: 'C:\\Photos' },
+      { name: 'trip', path: 'C:\\Photos\\trip' },
+      { name: 'day1', path: 'C:\\Photos\\trip\\day1' },
+    ],
+  );
+  assert.deepEqual(
+    buildBreadcrumbs('C:\\Photos\\trip', 'C:/Photos', 'Photos'),
+    [
+      { name: 'Photos', path: 'C:/Photos' },
+      { name: 'trip', path: 'C:/Photos/trip' },
+    ],
+  );
+});
+
+test('buildBreadcrumbs does not match sibling prefixes', () => {
+  assert.deepEqual(
+    buildBreadcrumbs('/photos/trip-2', '/photos/trip', 'Trip'),
+    [],
+  );
+  assert.deepEqual(
+    buildBreadcrumbs('/photos/trip-2/day1', '/photos/trip', 'Trip'),
+    [],
+  );
+  assert.deepEqual(
+    buildBreadcrumbs('C:\\Photos\\Trip-2\\day1', 'C:\\Photos\\Trip', 'Trip'),
+    [],
+  );
+  assert.deepEqual(buildBreadcrumbs('/other/day1', '/photos', 'Photos'), []);
+  assert.deepEqual(buildBreadcrumbs('', '/photos', 'Photos'), []);
+  assert.deepEqual(buildBreadcrumbs('/photos/trip', '', 'Photos'), []);
+});
+
+test('buildBreadcrumbs handles trailing separators', () => {
+  assert.deepEqual(
+    buildBreadcrumbs('/photos/trip/day1/', '/photos/trip/', 'Trip'),
+    [
+      { name: 'Trip', path: '/photos/trip/' },
+      { name: 'day1', path: '/photos/trip/day1' },
+    ],
+  );
+  assert.deepEqual(
+    buildBreadcrumbs('C:\\Photos\\trip\\', 'C:\\Photos\\', 'Photos'),
+    [
+      { name: 'Photos', path: 'C:\\Photos\\' },
+      { name: 'trip', path: 'C:\\Photos\\trip' },
+    ],
+  );
+});
+
+test('buildBreadcrumbs handles UNC paths', () => {
+  assert.deepEqual(
+    buildBreadcrumbs(
+      '\\\\server\\share\\trip\\day1',
+      '\\\\server\\share',
+      'Share',
+    ),
+    [
+      { name: 'Share', path: '\\\\server\\share' },
+      { name: 'trip', path: '\\\\server\\share\\trip' },
+      { name: 'day1', path: '\\\\server\\share\\trip\\day1' },
+    ],
+  );
+  assert.deepEqual(
+    buildBreadcrumbs('//server/share/trip', '//server/share', 'Share'),
+    [
+      { name: 'Share', path: '//server/share' },
+      { name: 'trip', path: '//server/share/trip' },
+    ],
+  );
+  assert.deepEqual(
+    buildBreadcrumbs('\\\\server\\share-2\\trip', '\\\\server\\share', 'Share'),
+    [],
+  );
 });
 
 test('folderDisplayName returns last segment for POSIX paths', () => {
