@@ -8,6 +8,7 @@ import {
   installObservers,
   logLine,
   openFolder,
+  procName,
   shot,
   sleep,
   snapshot,
@@ -44,7 +45,7 @@ async function session(home) {
 async function stop(driver) {
   await Promise.race([driver.quit().catch(() => {}), sleep(8000)]);
   try {
-    execFileSync('pkill', ['-x', path.basename(BIN)]);
+    execFileSync('pkill', ['-x', procName(BIN)]);
   } catch {
     // already exited
   }

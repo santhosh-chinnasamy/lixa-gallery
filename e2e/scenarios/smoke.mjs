@@ -1,10 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { connect, installObservers, openFolder, shot, sleep, snapshot, waitForGrid, writeEnv } from './lib.mjs';
+import { connect, installObservers, openFolder, procName, setScenario, shot, sleep, snapshot, waitForGrid, writeEnv } from './lib.mjs';
 
 const out = process.env.LIXA_OUT;
 const folder = process.env.LIXA_FOLDER;
 fs.mkdirSync(out, { recursive: true });
+if (process.env.LIXA_SCENARIO_FILE) {
+  setScenario(process.env.LIXA_SCENARIO_FILE, 'smoke');
+}
 const logFile = path.join(out, 'smoke.log');
 writeEnv(process.env.LIXA_E2E_ENV, {
   LIXA_REAL_BIN: process.env.LIXA_BIN,
@@ -29,7 +32,7 @@ try {
   await Promise.race([driver.quit().catch(() => {}), sleep(8000)]);
   try {
     const { execFileSync } = await import('node:child_process');
-    execFileSync('pkill', ['-x', 'lixa-gallery']);
+    execFileSync('pkill', ['-x', procName(process.env.LIXA_BIN)]);
   } catch {
     // already exited
   }

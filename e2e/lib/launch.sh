@@ -12,6 +12,7 @@ set -a
 source "$ENV_FILE"
 set +a
 export GDK_BACKEND="${GDK_BACKEND:-x11}"
+export NO_AT_BRIDGE="${NO_AT_BRIDGE:-0}"
 export LIXA_LOG_STDOUT=1
 mkdir -p "$(dirname "$LIXA_APP_LOG")"
 exec >>"$LIXA_APP_LOG" 2>&1
