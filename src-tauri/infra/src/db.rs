@@ -61,6 +61,65 @@ pub async fn setup_db(app_data_dir: PathBuf, pkg_name: &str) -> SqlitePool {
     pool
 }
 
+fn escape_like(input: &str) -> String {
+    let mut escaped = String::with_capacity(input.len());
+    for ch in input.chars() {
+        if matches!(ch, '\\' | '%' | '_') {
+            escaped.push('\\');
+        }
+        escaped.push(ch);
+    }
+    escaped
+}
+
+enum FolderPrefixFilter {
+    All,
+    Like(String),
+    ExactOrLike { exact: String, pattern: String },
+}
+
+impl FolderPrefixFilter {
+    fn for_path(prefix: &str) -> Self {
+        if prefix.is_empty() {
+            return Self::All;
+        }
+
+        if prefix.ends_with('/') || prefix.ends_with('\\') {
+            return Self::Like(format!("{}%", escape_like(prefix)));
+        }
+
+        let sep = if prefix.contains('\\') && !prefix.contains('/') {
+            '\\'
+        } else {
+            '/'
+        };
+        Self::ExactOrLike {
+            exact: prefix.to_string(),
+            pattern: format!("{}%", escape_like(&format!("{prefix}{sep}"))),
+        }
+    }
+
+    fn apply(self, qb: &mut QueryBuilder<'_, Sqlite>) {
+        match self {
+            Self::All => {
+                qb.push("1 = 1");
+            }
+            Self::Like(pattern) => {
+                qb.push("path LIKE ")
+                    .push_bind(pattern)
+                    .push(" ESCAPE '\\'");
+            }
+            Self::ExactOrLike { exact, pattern } => {
+                qb.push("(path = ")
+                    .push_bind(exact)
+                    .push(" OR path LIKE ")
+                    .push_bind(pattern)
+                    .push(" ESCAPE '\\')");
+            }
+        }
+    }
+}
+
 pub struct SqlitePhotoRepository {
     pool: SqlitePool,
 }
@@ -74,15 +133,18 @@ impl SqlitePhotoRepository {
 #[async_trait]
 impl PhotoRepository for SqlitePhotoRepository {
     async fn get_cached_photos_for_path(&self, prefix: &str) -> Result<Vec<CachedPhotoRecord>> {
-        let rows = sqlx::query(
+        let filter = FolderPrefixFilter::for_path(prefix);
+        let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(
             "SELECT path, thumbnail_path, mtime, size, exif_json, preview_path, sidecar_path
              FROM photos
-             WHERE path LIKE ?1 || '%'",
-        )
-        .bind(prefix)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(|e| gallery_core::models::GalleryError::Db(e.to_string()))?;
+             WHERE ",
+        );
+        filter.apply(&mut qb);
+        let rows = qb
+            .build()
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|e| gallery_core::models::GalleryError::Db(e.to_string()))?;
 
         let result = rows
             .into_iter()
@@ -274,13 +336,13 @@ impl SqliteFavouriteRepository {
 
     async fn picked_rows(&self, prefix: Option<&str>) -> Result<Vec<Favourite>> {
         let rows = match prefix {
-            Some(prefix) => sqlx::query(
-                "SELECT path FROM cull_flags WHERE flag = 'picked' AND path LIKE ?1 || '%'",
-            )
-            .bind(prefix)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(db_err)?,
+            Some(prefix) => {
+                let filter = FolderPrefixFilter::for_path(prefix);
+                let mut qb: QueryBuilder<Sqlite> =
+                    QueryBuilder::new("SELECT path FROM cull_flags WHERE flag = 'picked' AND ");
+                filter.apply(&mut qb);
+                qb.build().fetch_all(&self.pool).await.map_err(db_err)?
+            }
             None => sqlx::query("SELECT path FROM cull_flags WHERE flag = 'picked'")
                 .fetch_all(&self.pool)
                 .await
@@ -328,11 +390,11 @@ impl FavouriteRepository for SqliteFavouriteRepository {
     }
 
     async fn clear_favourites_by_prefix(&self, prefix: &str) -> Result<()> {
-        sqlx::query("DELETE FROM cull_flags WHERE flag = 'picked' AND path LIKE ?1 || '%'")
-            .bind(prefix)
-            .execute(&self.pool)
-            .await
-            .map_err(db_err)?;
+        let filter = FolderPrefixFilter::for_path(prefix);
+        let mut qb: QueryBuilder<Sqlite> =
+            QueryBuilder::new("DELETE FROM cull_flags WHERE flag = 'picked' AND ");
+        filter.apply(&mut qb);
+        qb.build().execute(&self.pool).await.map_err(db_err)?;
         Ok(())
     }
 }
@@ -368,13 +430,14 @@ impl CullFlagRepository for SqliteFavouriteRepository {
 impl SqliteFavouriteRepository {
     async fn flags_matching(&self, prefix: Option<&str>) -> Result<Vec<PhotoCullState>> {
         let rows = match prefix {
-            Some(prefix) => sqlx::query(
-                "SELECT path, flag FROM cull_flags WHERE path LIKE ?1 || '%' ORDER BY path",
-            )
-            .bind(prefix)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(db_err)?,
+            Some(prefix) => {
+                let filter = FolderPrefixFilter::for_path(prefix);
+                let mut qb: QueryBuilder<Sqlite> =
+                    QueryBuilder::new("SELECT path, flag FROM cull_flags WHERE ");
+                filter.apply(&mut qb);
+                qb.push(" ORDER BY path");
+                qb.build().fetch_all(&self.pool).await.map_err(db_err)?
+            }
             None => sqlx::query("SELECT path, flag FROM cull_flags ORDER BY path")
                 .fetch_all(&self.pool)
                 .await
@@ -669,6 +732,197 @@ mod tests {
         assert!(repo.get_favourites().await.unwrap().is_empty());
 
         assert!(repo.set_flag("", CullFlag::Picked).await.is_err());
+    }
+
+    async fn insert_photo_paths(repo: &SqlitePhotoRepository, paths: &[&str]) {
+        let photos: Vec<PhotoMetadata> = paths
+            .iter()
+            .map(|path| PhotoMetadata {
+                metadata: FileMetadata {
+                    name: path.rsplit(['/', '\\']).next().unwrap_or(path).to_string(),
+                    modified: 100,
+                    created: 100,
+                    size: 500,
+                },
+                thumbnail_path: String::new(),
+                path: (*path).to_string(),
+                sidecar_path: None,
+                preview_path: None,
+                exif: None,
+                is_raw: false,
+            })
+            .collect();
+        repo.batch_insert_photos(&photos).await.unwrap();
+    }
+
+    async fn cached_paths(
+        photos: &SqlitePhotoRepository,
+        favourites: &SqliteFavouriteRepository,
+        prefix: &str,
+    ) -> (Vec<String>, Vec<String>) {
+        let mut cached: Vec<String> = photos
+            .get_cached_photos_for_path(prefix)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|row| row.path)
+            .collect();
+        cached.sort();
+        let mut favs: Vec<String> = favourites
+            .get_favourites_by_prefix(prefix)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|fav| fav.path)
+            .collect();
+        favs.sort();
+        (cached, favs)
+    }
+
+    async fn flag_paths(favourites: &SqliteFavouriteRepository, prefix: &str) -> Vec<String> {
+        let mut paths: Vec<String> = favourites
+            .list_flags_by_prefix(prefix)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|state| state.path)
+            .collect();
+        paths.sort();
+        paths
+    }
+
+    #[tokio::test]
+    async fn test_folder_prefix_boundaries_all_methods() {
+        let pool = setup_test_db().await;
+        let photos = SqlitePhotoRepository::new(pool.clone());
+        let favourites = SqliteFavouriteRepository::new(pool);
+
+        let paths = [
+            "/photos/trip/1.jpg",
+            "/photos/trip/sub/2.jpg",
+            "/photos/trip-2/1.jpg",
+        ];
+        insert_photo_paths(&photos, &paths).await;
+        for path in paths {
+            favourites.add_favourite(path.to_string()).await.unwrap();
+        }
+
+        let trip = ["/photos/trip/1.jpg", "/photos/trip/sub/2.jpg"];
+        let (cached, favs) = cached_paths(&photos, &favourites, "/photos/trip").await;
+        assert_eq!(cached, trip);
+        assert_eq!(favs, trip);
+        assert_eq!(flag_paths(&favourites, "/photos/trip").await, trip);
+
+        // Trailing slash behaves the same as the bare folder prefix.
+        let (cached, favs) = cached_paths(&photos, &favourites, "/photos/trip/").await;
+        assert_eq!(cached, trip);
+        assert_eq!(favs, trip);
+        assert_eq!(flag_paths(&favourites, "/photos/trip/").await, trip);
+
+        // Clearing only removes the folder subtree, leaving sibling trip-2 intact.
+        favourites
+            .clear_favourites_by_prefix("/photos/trip")
+            .await
+            .unwrap();
+        let remaining: Vec<String> = favourites
+            .get_favourites()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|fav| fav.path)
+            .collect();
+        assert_eq!(remaining, vec!["/photos/trip-2/1.jpg".to_string()]);
+        let flags = favourites.list_flags().await.unwrap();
+        assert_eq!(flags.len(), 1);
+        assert_eq!(flags[0].path, "/photos/trip-2/1.jpg");
+        assert_eq!(flags[0].flag, CullFlag::Picked);
+    }
+
+    #[tokio::test]
+    async fn test_folder_prefix_escapes_like_wildcards() {
+        let pool = setup_test_db().await;
+        let photos = SqlitePhotoRepository::new(pool.clone());
+        let favourites = SqliteFavouriteRepository::new(pool);
+
+        let target = "/photos/100%_raw/1.jpg";
+        let paths = [
+            target,
+            "/photos/100X_raw/1.jpg",
+            "/photos/100%Yraw/1.jpg",
+            "/photos/100%_raw-2/1.jpg",
+        ];
+        insert_photo_paths(&photos, &paths).await;
+        for path in paths {
+            favourites.add_favourite(path.to_string()).await.unwrap();
+        }
+
+        let expected = vec![target.to_string()];
+        let (cached, favs) = cached_paths(&photos, &favourites, "/photos/100%_raw").await;
+        assert_eq!(cached, expected);
+        assert_eq!(favs, expected);
+        assert_eq!(flag_paths(&favourites, "/photos/100%_raw").await, expected);
+
+        favourites
+            .clear_favourites_by_prefix("/photos/100%_raw")
+            .await
+            .unwrap();
+        let remaining: Vec<String> = favourites
+            .get_favourites()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|fav| fav.path)
+            .collect();
+        assert_eq!(remaining.len(), 3);
+        assert!(!remaining.contains(&target.to_string()));
+    }
+
+    #[tokio::test]
+    async fn test_folder_prefix_windows_backslash_paths() {
+        let pool = setup_test_db().await;
+        let photos = SqlitePhotoRepository::new(pool.clone());
+        let favourites = SqliteFavouriteRepository::new(pool);
+
+        let trip = ["C:\\trip\\1.jpg", "C:\\trip\\sub\\2.jpg"];
+        let sibling = "C:\\trip-2\\1.jpg";
+        let paths = [trip[0], trip[1], sibling];
+        insert_photo_paths(&photos, &paths).await;
+        for path in paths {
+            favourites.add_favourite(path.to_string()).await.unwrap();
+        }
+
+        let expected: Vec<String> = trip.iter().map(|p| (*p).to_string()).collect();
+        for prefix in ["C:\\trip", "C:\\trip\\"] {
+            let (cached, favs) = cached_paths(&photos, &favourites, prefix).await;
+            assert_eq!(cached, expected);
+            assert_eq!(favs, expected);
+            assert_eq!(flag_paths(&favourites, prefix).await, expected);
+        }
+
+        favourites
+            .clear_favourites_by_prefix("C:\\trip")
+            .await
+            .unwrap();
+        let remaining: Vec<String> = favourites
+            .get_favourites()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|fav| fav.path)
+            .collect();
+        assert_eq!(remaining, vec![sibling.to_string()]);
+    }
+
+    #[tokio::test]
+    async fn test_empty_prefix_matches_all_photos() {
+        let pool = setup_test_db().await;
+        let photos = SqlitePhotoRepository::new(pool);
+
+        let paths = ["/photos/a/1.jpg", "/photos/b/2.jpg"];
+        insert_photo_paths(&photos, &paths).await;
+
+        let cached = photos.get_cached_photos_for_path("").await.unwrap();
+        assert_eq!(cached.len(), paths.len());
     }
 
     #[tokio::test]
