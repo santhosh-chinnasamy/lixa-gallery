@@ -83,7 +83,13 @@ LIXA_BIN=/path/to/lixa-gallery LIXA_BRANCH=pr ./e2e/run.sh
 
 Omit `LIXA_SKIP_FIXTURES` to download (or resume) photos first. Cache and sets are gitignored.
 
-Before each branch's scenarios, `run.sh` writes `env.json` (branch, binary path and SHA-256, CPU cores, timestamp, run count, sets directory, budgets file). After the scenarios and decode switch finish, it runs `e2e/lib/check_budgets.mjs` against `e2e/budgets.json`; a failed budget sets the script's final exit code, after charts and flamegraphs are still generated.
+Before each branch's scenarios, `run.sh` writes `env.json` (branch, binary path and SHA-256, CPU cores, OS, architecture, total memory, Node version, timestamp, run count, sets directory, budgets file). After the scenarios and decode switch finish, it runs `e2e/lib/check_budgets.mjs` against `e2e/budgets.json`; a failed budget, failed scenario run, failed decode switch, or non-executable binary sets the script's final exit code, after charts and flamegraphs are still generated.
+
+Optional environment variables:
+
+- `LIXA_SMOKE=1` runs only `e2e/scenarios/smoke.mjs` against `LIXA_FOLDER` (default `$LIXA_SETS/E-export` if present, else `$LIXA_SETS/A-flat-2000`). It still writes `env.json` and runs `chart.py`, but skips the decode-switch scenario and budget gate.
+- `LIXA_LOCK_FILE`, `LIXA_LOCK_FIXTURES=1` (`--lock`), and `LIXA_WRITE_LOCK=1` (`--write-lock`) are forwarded to `e2e/fixtures/fetch.py` during fixture setup.
+- `LIXA_PROC_NAME` overrides the app process name used for matching (default is the binary basename / `lixa-gallery`, truncated to Linux's 15-character `comm` limit). `run.sh` passes `LIXA_PROC_NAME=$(basename "$bin")` to `sample.py`; `sample.py` also honors the variable when run directly.
 
 ```bash
 # Run the budget gate manually against an existing branch output directory
@@ -120,7 +126,7 @@ Everything lands in `e2e/out/<branch>/` (or `LIXA_OUT`):
 
 | File | Meaning |
 | --- | --- |
-| `env.json` | Branch, binary SHA-256, CPU cores, timestamp, runs, sets dir, budgets file |
+| `env.json` | Branch, binary SHA-256, CPU cores, OS, architecture, total memory, Node version, timestamp, runs, sets dir, budgets file |
 | `results.jsonl` | One JSON object per measurement: `gridMs`, `firstThumbMs`, `visibleMs`, `failed`, `how`, frame stats, cull counts |
 | `samples.csv` | Every 500 ms: per-core CPU, app and WebKit RSS, fds, threads, bytes read, thumbnail bytes on disk |
 | `screenshots/` | Webview PNG plus a full X root PNG (`*-root.png`) |

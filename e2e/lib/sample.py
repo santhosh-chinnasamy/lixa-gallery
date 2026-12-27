@@ -15,6 +15,8 @@ from pathlib import Path
 
 CLK = os.sysconf("SC_CLK_TCK")
 INTERVAL = 0.5
+DEFAULT_PROC_NAME = "lixa-gallery"
+COMM_LIMIT = 15
 
 
 def read_text(path: Path) -> str:
@@ -24,16 +26,45 @@ def read_text(path: Path) -> str:
         return ""
 
 
-def pids_for(name: str) -> list[int]:
-    found: list[int] = []
+def resolve_proc_name(env: dict[str, str] | None = None) -> str:
+    source = os.environ if env is None else env
+    raw = (source.get("LIXA_PROC_NAME") or "").strip()
+    return raw or DEFAULT_PROC_NAME
+
+
+def comm_matches(comm: str, name: str) -> bool:
+    comm = comm.strip()
+    name = name.strip()
+    if not comm or not name:
+        return False
+    return comm == name or comm == name[:COMM_LIMIT] or name in comm
+
+
+def matching_pids(processes: list[tuple[int, str]], name: str) -> list[int]:
+    found = [pid for pid, comm in processes if comm_matches(comm, name)]
+    if not found and name == DEFAULT_PROC_NAME:
+        # The harness copies binaries to lixa-pr / lixa-develop. Match any of them.
+        found = [pid for pid, comm in processes if comm.strip().startswith("lixa")]
+    return found
+
+
+def proc_entries() -> list[tuple[int, str]]:
+    entries: list[tuple[int, str]] = []
     proc = Path("/proc")
-    for entry in proc.iterdir():
+    try:
+        children = proc.iterdir()
+    except OSError:
+        return entries
+    for entry in children:
         if not entry.name.isdigit():
             continue
         comm = read_text(entry / "comm").strip()
-        if comm == name or name in comm:
-            found.append(int(entry.name))
-    return found
+        entries.append((int(entry.name), comm))
+    return entries
+
+
+def pids_for(name: str) -> list[int]:
+    return [pid for pid, comm in proc_entries() if comm_matches(comm, name)]
 
 
 def proc_cpu_jiffies(pid: int) -> int | None:
@@ -102,23 +133,17 @@ def core_jiffies() -> list[int]:
     return cores
 
 
-def newest_pid(name: str) -> int | None:
-    pids = pids_for(name)
-    if not pids and name == "lixa-gallery":
-        # The harness copies binaries to lixa-pr / lixa-develop. Match any of them.
-        pids = [pid for pid, _comm in ((pid, "") for pid in [])]
-        found = []
-        proc = Path("/proc")
-        for entry in proc.iterdir():
-            if not entry.name.isdigit():
-                continue
-            comm = read_text(entry / "comm").strip()
-            if comm.startswith("lixa"):
-                found.append(int(entry.name))
-        pids = found
+def newest_pid(name: str | None = None) -> int | None:
+    if name is None:
+        name = resolve_proc_name()
+    pids = matching_pids(proc_entries(), name)
     if not pids:
         return None
     return max(pids)
+
+
+def core_columns(count: int) -> list[str]:
+    return [f"core{i}_pct" for i in range(max(0, count))]
 
 
 def thumb_bytes(root: Path | None) -> int:
@@ -148,6 +173,8 @@ def main() -> None:
     prev_wk: tuple[int, int, float] | None = None
     prev_cores: list[int] | None = None
     prev_core_t = time.monotonic()
+    proc_name = resolve_proc_name()
+    core_count = len(core_jiffies())
     with out.open("w", newline="") as handle:
         writer = csv.writer(handle)
         writer.writerow(
@@ -166,10 +193,7 @@ def main() -> None:
                 "threads_webkit",
                 "read_app",
                 "read_webkit",
-                "core0_pct",
-                "core1_pct",
-                "core2_pct",
-                "core3_pct",
+                *core_columns(core_count),
                 "thumb_bytes",
             ]
         )
@@ -180,7 +204,7 @@ def main() -> None:
             scenario = ""
             if scenario_file and scenario_file.is_file():
                 scenario = scenario_file.read_text(errors="replace").strip()
-            app = newest_pid("lixa-gallery")
+            app = newest_pid(proc_name)
             wk = newest_pid("WebKitWebProcess")
             if wk is None:
                 wk = newest_pid("WebKitNetworkProcess")
@@ -202,10 +226,10 @@ def main() -> None:
             app_pct, prev_app = cpu_pct(app, prev_app)
             wk_pct, prev_wk = cpu_pct(wk, prev_wk)
             cores = core_jiffies()
-            core_pcts = [0.0, 0.0, 0.0, 0.0]
+            core_pcts = [0.0] * core_count
             dt_cores = mono - prev_core_t
             if prev_cores is not None and dt_cores > 0:
-                for i in range(min(4, len(cores), len(prev_cores))):
+                for i in range(min(core_count, len(cores), len(prev_cores))):
                     core_pcts[i] = max(0.0, ((cores[i] - prev_cores[i]) / CLK) / dt_cores * 100.0)
             prev_cores = cores
             prev_core_t = mono
@@ -225,10 +249,7 @@ def main() -> None:
                     threads(wk) if wk else 0,
                     read_bytes(app) if app else 0,
                     read_bytes(wk) if wk else 0,
-                    round(core_pcts[0], 2),
-                    round(core_pcts[1], 2),
-                    round(core_pcts[2], 2),
-                    round(core_pcts[3], 2),
+                    *[round(value, 2) for value in core_pcts],
                     thumb_bytes(thumb_root),
                 ]
             )

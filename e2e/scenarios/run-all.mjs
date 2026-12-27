@@ -18,12 +18,14 @@ import {
   dropCaches,
   frameStats,
   goHome,
+  gtkChoose,
   installObservers,
   logLine,
   longTasks,
   openFolder,
   perfRecord,
   pressKeys,
+  procName,
   resetFrames,
   setScenario,
   shot,
@@ -105,6 +107,9 @@ async function main() {
   await session.stop();
   fs.writeFileSync(path.join(OUT, 'failures.json'), JSON.stringify(failures, null, 2));
   console.log(`DONE branch=${BRANCH} step_errors=${failures.length}`);
+  if (failures.length > 0) {
+    process.exitCode = 1;
+  }
 }
 
 class AppSession {
@@ -146,7 +151,7 @@ class AppSession {
     this.driver = null;
     await Promise.race([driver.quit().catch(() => {}), sleep(8000)]);
     try {
-      execFileSync('pkill', ['-x', 'lixa-gallery']);
+      execFileSync('pkill', ['-x', procName(BIN)]);
     } catch {
       // Already gone.
     }
@@ -564,8 +569,11 @@ async function favourites(session) {
     await clickText(session.driver, 'Copy to Folder');
     await sleep(700);
     await chooseExportDir(exportDir);
-    await sleep(4000);
-    copyFiles = countFiles(exportDir);
+    const exported = await waitForExport(session.driver, exportDir, 15000);
+    copyFiles = exported.files;
+    progress(
+      `export-copy waited=${exported.waitedMs}ms files=${exported.files} resultModal=${exported.resultShown}`,
+    );
   } catch (error) {
     copyError = error instanceof Error ? error.message : String(error);
   }
@@ -609,24 +617,48 @@ async function favourites(session) {
   progress('run finish favourites');
 }
 
+async function waitForExport(driver, dir, timeoutMs = 15000) {
+  const started = Date.now();
+  let files = countFiles(dir);
+  let resultShown = false;
+  while (Date.now() - started < timeoutMs && files === 0) {
+    try {
+      resultShown = await driver.executeScript(`return (() => {
+        const text = document.body ? document.body.innerText : '';
+        return ['Export complete', 'Export cancelled', 'Export failed', 'Export finished with errors']
+          .some((label) => text.includes(label));
+      })()`);
+    } catch {
+      resultShown = false;
+    }
+    if (resultShown) break;
+    await sleep(250);
+    files = countFiles(dir);
+  }
+  return { files, resultShown, waitedMs: Date.now() - started };
+}
+
 async function chooseExportDir(dir) {
-  const { execFile } = await import('node:child_process');
-  const { promisify } = await import('node:util');
-  const exec = promisify(execFile);
   const helper = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'lib', 'choose_dir.py');
   await sleep(400);
   try {
-    execFileSync('python3', [helper, dir], { env: process.env, timeout: 8000 });
+    execFileSync('python3', [helper, dir], {
+      env: process.env,
+      timeout: 8000,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
     return;
-  } catch {
-    // AT-SPI can miss the dialog; fall back to a paste.
+  } catch (error) {
+    const status = error && error.status != null ? error.status : '?';
+    const stdout = error && error.stdout ? String(error.stdout).trim() : '';
+    const stderr = error && error.stderr ? String(error.stderr).trim() : '';
+    const reason = error instanceof Error ? error.message : String(error);
+    progress(
+      `choose_dir.py failed for ${dir} status=${status} reason=${reason} stdout=${stdout || '(empty)'} stderr=${stderr || '(empty)'}`,
+    );
   }
-  execFileSync('xclip', ['-selection', 'clipboard'], { input: dir, env: process.env });
-  await exec('xdotool', ['key', 'ctrl+l'], { env: process.env }).catch(() => {});
-  await sleep(150);
-  await exec('xdotool', ['key', 'ctrl+v'], { env: process.env });
-  await sleep(100);
-  await exec('xdotool', ['key', 'Return'], { env: process.env });
+  await gtkChoose(dir);
 }
 
 function countFiles(dir) {
@@ -702,21 +734,56 @@ async function settings(session) {
     return;
   }
   await settingsLink[0].click();
-  await sleep(600);
-  const darkButtons = await session.driver.findElements(By.xpath("//button[contains(., 'Dark')]"));
-  if (!darkButtons.length) {
+  let darkButton = null;
+  let onSettings = false;
+  const settingsDeadline = Date.now() + 10000;
+  while (Date.now() < settingsDeadline) {
+    try {
+      onSettings = await session.driver.executeScript(
+        'return location.pathname.includes("/settings")',
+      );
+    } catch {
+      onSettings = false;
+    }
+    if (onSettings) {
+      const darkButtons = await session.driver.findElements(
+        By.xpath("//button[contains(., 'Dark')]"),
+      );
+      if (darkButtons.length) {
+        darkButton = darkButtons[0];
+        break;
+      }
+    }
+    await sleep(200);
+  }
+  if (!darkButton) {
     record({
       scenario: 'settings',
       featureNotOnBuild: true,
-      note: 'Settings exists, but this build has no Dark control.',
+      note: onSettings
+        ? 'Settings exists, but this build has no Dark control.'
+        : 'Settings link did not navigate to /settings in this build.',
       href: (await snapshot(session.driver)).href,
       logFile: session.logFile,
     });
     progress('run finish settings feature-not-on-build');
     return;
   }
-  await darkButtons[0].click();
-  await sleep(300);
+  await darkButton.click();
+  const darkDeadline = Date.now() + 3000;
+  let darkApplied = false;
+  while (Date.now() < darkDeadline) {
+    try {
+      darkApplied = await session.driver.executeScript(
+        'return document.documentElement.classList.contains("dark")',
+      );
+    } catch {
+      darkApplied = false;
+    }
+    if (darkApplied) break;
+    await sleep(100);
+  }
+  if (!darkApplied) await sleep(300);
   const dark = await snapshot(session.driver);
   await shot(session.driver, path.join(OUT, 'screenshots', 'settings-dark.png'));
   record({
