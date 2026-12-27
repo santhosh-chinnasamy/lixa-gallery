@@ -20,13 +20,11 @@
     "site:test": "node --test site/changelog.test.mjs site/downloads.test.mjs"
   },
   "dependencies": {
-    "@tailwindcss/vite": "^4.1.5",
     "@tanstack/svelte-virtual": "^3.13.21",
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-dialog": "~2",
     "@tauri-apps/plugin-log": "~2",
-    "@tauri-apps/plugin-opener": "^2",
-    "tailwindcss": "^4.1.5"
+    "@tauri-apps/plugin-opener": "^2"
   },
   "devDependencies": {
     "@commitlint/cli": "^21.2.3",
