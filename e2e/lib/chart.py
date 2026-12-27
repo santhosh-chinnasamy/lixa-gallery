@@ -4,14 +4,12 @@
 from __future__ import annotations
 
 import csv
+import re
 import sys
 from collections import defaultdict
 from pathlib import Path
 
-import matplotlib
-
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
+CORE_PCT_RE = re.compile(r"^core(\d+)_pct$")
 
 
 def load(path: Path) -> list[dict]:
@@ -22,11 +20,37 @@ def load(path: Path) -> list[dict]:
 def f(row: dict, key: str) -> float:
     try:
         return float(row.get(key) or 0)
-    except ValueError:
+    except (TypeError, ValueError):
         return 0.0
 
 
+def core_cpu_pct(row: dict) -> float:
+    total = 0.0
+    for key in row:
+        if isinstance(key, str) and CORE_PCT_RE.match(key):
+            total += f(row, key)
+    return total
+
+
+def core_count(rows: list[dict]) -> int:
+    highest = -1
+    for row in rows:
+        for key in row:
+            if not isinstance(key, str):
+                continue
+            match = CORE_PCT_RE.match(key)
+            if match:
+                highest = max(highest, int(match.group(1)))
+    return highest + 1
+
+
 def main() -> None:
+    # Import lazily so the pure helpers can be tested without matplotlib.
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
     out_dir = Path(sys.argv[1])
     csvs = sorted(out_dir.glob("*/samples.csv"))
     if not csvs:
@@ -45,11 +69,8 @@ def main() -> None:
         # Process comm is the binary file name (lixa-pr, lixa-develop). If the
         # sampler was matching only lixa-gallery, fall back to the sum of cores.
         if max(proc_cpu or [0]) < 1:
-            cpu = [
-                f(row, "core0_pct") + f(row, "core1_pct") + f(row, "core2_pct") + f(row, "core3_pct")
-                for row in rows
-            ]
-            cpu_title = "Machine CPU while the gallery was open (sum of 4 cores)"
+            cpu = [core_cpu_pct(row) for row in rows]
+            cpu_title = f"Machine CPU while the gallery was open (sum of {core_count(rows)} cores)"
         else:
             cpu = proc_cpu
             cpu_title = "App + WebKit CPU while the gallery was open (100 = one core)"
@@ -62,12 +83,14 @@ def main() -> None:
     axes[0].set_title(cpu_title)
     axes[0].set_ylabel("CPU (percent, 100 = one core)")
     axes[0].set_xlabel("Time since sampler start (s)")
-    axes[0].legend()
+    if axes[0].get_legend_handles_labels()[0]:
+        axes[0].legend()
     axes[0].grid(True, alpha=0.3)
     axes[1].set_title("Thumbnail cache size on disk")
     axes[1].set_ylabel("Cache (MB)")
     axes[1].set_xlabel("Time since sampler start (s)")
-    axes[1].legend()
+    if axes[1].get_legend_handles_labels()[0]:
+        axes[1].legend()
     axes[1].grid(True, alpha=0.3)
     fig.tight_layout()
     dest = out_dir / "resources.png"
@@ -88,10 +111,7 @@ def main() -> None:
                 rss = [(f(r, "rss_app_kb") + f(r, "rss_webkit_kb")) / 1024.0 for r in group]
                 cpu = [f(r, "cpu_app_pct") + f(r, "cpu_webkit_pct") for r in group]
                 if max(cpu or [0]) < 1:
-                    cpu = [
-                        f(r, "core0_pct") + f(r, "core1_pct") + f(r, "core2_pct") + f(r, "core3_pct")
-                        for r in group
-                    ]
+                    cpu = [core_cpu_pct(r) for r in group]
                 fds = [f(r, "fds_app") + f(r, "fds_webkit") for r in group]
                 threads = [f(r, "threads_app") + f(r, "threads_webkit") for r in group]
                 thumb = f(group[-1], "thumb_bytes") / (1024 * 1024) if group else 0

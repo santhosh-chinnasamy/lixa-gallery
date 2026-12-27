@@ -37,7 +37,7 @@ export const SNAPSHOT_JS = `return (() => {
     picked: countMatch ? Number(countMatch[1]) : null,
     hasPickCounter: Boolean(countMatch),
     emptyFolder: text.includes('No photos in this folder') || text.includes("doesn't appear to contain any supported files"),
-    ready: text.includes('Ready to Cull'),
+    ready: text.includes('Circle the keepers') || text.includes('Ready to Cull'),
     href: location.href,
     dark: document.documentElement.classList.contains('dark'),
     title: document.title,
@@ -181,7 +181,10 @@ async function xdo(args) {
 
 async function pasteClipboard(text) {
   await new Promise((resolve, reject) => {
-    const child = spawn('xclip', ['-selection', 'clipboard'], { env: process.env });
+    const child = spawn('xclip', ['-selection', 'clipboard'], {
+      env: process.env,
+      stdio: ['pipe', 'ignore', 'ignore'],
+    });
     child.on('error', reject);
     child.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`xclip ${code}`))));
     child.stdin.end(text);
@@ -189,7 +192,7 @@ async function pasteClipboard(text) {
 }
 
 async function chooserWindow() {
-  for (const name of ['Select Folder', 'Open']) {
+  for (const name of ['Select Folder', 'Pick a Folder', 'Choose Folder', 'Open Folder', 'Open']) {
     try {
       const found = await exec('xdotool', ['search', '--onlyvisible', '--name', name], {
         env: process.env,
@@ -203,25 +206,31 @@ async function chooserWindow() {
   return '';
 }
 
-async function gtkChoose(dir) {
+export async function gtkChoose(dir) {
   let wid = '';
   for (let i = 0; i < 25 && !wid; i += 1) {
     wid = await chooserWindow();
     if (!wid) await sleep(120);
   }
   if (!wid) throw new Error('file chooser did not appear');
-  const key = (...names) => exec('xdotool', ['key', '--window', wid, ...names], { env: process.env });
+  // Send keys to the focused window rather than via --window (XSendEvent),
+  // because GTK3 often ignores synthetic window-targeted key events.
+  const key = (...names) =>
+    exec('xdotool', ['key', '--clearmodifiers', ...names], { env: process.env });
   await exec('xdotool', ['windowfocus', '--sync', wid], { env: process.env });
-  await pasteClipboard(dir);
+  await exec('xdotool', ['windowraise', wid], { env: process.env }).catch(() => {});
   await key('ctrl+l');
-  await sleep(200);
-  await key('ctrl+a', 'ctrl+v');
-  await sleep(200);
+  await sleep(250);
+  await pasteClipboard(dir);
+  await sleep(100);
+  await key('ctrl+a');
+  await key('ctrl+v');
+  await sleep(300);
   await key('Return');
-  await sleep(500);
+  await sleep(700);
   if (await chooserWindow()) {
     await key('Return');
-    await sleep(300);
+    await sleep(400);
   }
   if (await chooserWindow()) {
     const geo = await exec('xdotool', ['getwindowgeometry', '--shell', wid], { env: process.env });
@@ -237,7 +246,7 @@ async function gtkChoose(dir) {
     await exec('xdotool', ['mousemove', '--sync', String(x), String(y), 'click', '1'], {
       env: process.env,
     });
-    await sleep(400);
+    await sleep(500);
   }
 }
 
@@ -413,9 +422,16 @@ export async function perfRecord(pid, seconds, dataFile) {
   }
 }
 
-export function appPid() {
+export function procName(bin) {
+  const candidate = process.env.LIXA_PROC_NAME
+    || path.basename(process.env.LIXA_BIN || bin || 'lixa-gallery');
+  const name = path.basename(candidate || 'lixa-gallery').slice(0, 15);
+  return name || 'lixa-gallery'.slice(0, 15);
+}
+
+export function appPid(bin) {
   try {
-    const out = execFileSync('pgrep', ['-n', '-x', 'lixa-gallery'], { encoding: 'utf8' });
+    const out = execFileSync('pgrep', ['-n', '-x', procName(bin)], { encoding: 'utf8' });
     return Number(out.trim()) || null;
   } catch {
     return null;
