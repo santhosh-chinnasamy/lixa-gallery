@@ -9,6 +9,8 @@
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
   import Info from '@lucide/svelte/icons/info';
   import Play from '@lucide/svelte/icons/play';
+  import MoreHorizontal from '@lucide/svelte/icons/more-horizontal';
+  import { t } from '$lib/i18n';
   import X from '@lucide/svelte/icons/x';
   import Lock from '@lucide/svelte/icons/lock';
   import LockOpen from '@lucide/svelte/icons/lock-open';
@@ -74,7 +76,44 @@
     'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-[#9a9a9a] transition-colors hover:bg-[#2e2e2e] hover:text-[#ededed] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c4a574] disabled:pointer-events-none disabled:opacity-40';
   const activeButtonClass =
     'bg-[#2e2e2e] text-[#ededed] hover:bg-[#2e2e2e] hover:text-[#ededed]';
+
+  let overflowOpen = $state(false);
+  let menuRoot = $state<HTMLElement | null>(null);
+  let triggerBtn = $state<HTMLButtonElement | null>(null);
+  let menuItemBtn = $state<HTMLButtonElement | null>(null);
+
+  function handleOverflowKeydown(event: KeyboardEvent) {
+    if (!overflowOpen) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      overflowOpen = false;
+      triggerBtn?.focus();
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      menuItemBtn?.focus();
+    }
+  }
+
+  function handleOverflowOutsideClick(event: MouseEvent) {
+    if (!overflowOpen) return;
+    const target = event.target;
+    if (target instanceof Node && !menuRoot?.contains(target)) {
+      overflowOpen = false;
+    }
+  }
+
+  $effect(() => {
+    if (!showUI && overflowOpen) {
+      overflowOpen = false;
+    }
+  });
 </script>
+
+<svelte:window
+  onkeydowncapture={handleOverflowKeydown}
+  onclickcapture={handleOverflowOutsideClick}
+/>
 
 <div
   class={`flex shrink-0 flex-col items-center justify-center transition-opacity duration-300 ${
@@ -248,15 +287,41 @@
       </button>
 
       {#if onStartSlideshow}
-        <button
-          type="button"
-          onclick={onStartSlideshow}
-          class={buttonClass}
-          aria-label="Start slideshow (S)"
-          title="Start slideshow (S)"
-        >
-          <Play size={14} class="fill-current" />
-        </button>
+        <div class="relative" bind:this={menuRoot}>
+          <button
+            type="button"
+            bind:this={triggerBtn}
+            onclick={() => (overflowOpen = !overflowOpen)}
+            class={buttonClass}
+            aria-label={t('viewer.moreActions')}
+            title={t('viewer.moreActions')}
+            aria-haspopup="menu"
+            aria-expanded={overflowOpen}
+          >
+            <MoreHorizontal size={16} />
+          </button>
+
+          {#if overflowOpen}
+            <div
+              role="menu"
+              class="absolute bottom-full right-0 z-30 mb-2 min-w-44 rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                bind:this={menuItemBtn}
+                class="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                onclick={() => {
+                  overflowOpen = false;
+                  onStartSlideshow?.();
+                }}
+              >
+                <Play size={14} class="fill-current" />
+                {t('viewer.startSlideshow')}
+              </button>
+            </div>
+          {/if}
+        </div>
       {/if}
     </div>
   </div>
