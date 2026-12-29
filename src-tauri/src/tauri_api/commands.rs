@@ -10,10 +10,12 @@ use tauri::{AppHandle, State};
 
 #[tauri::command]
 pub async fn scan_folder(
+    app: AppHandle,
     state: State<'_, AppState>,
     path: &str,
     mode: LoadingMode,
 ) -> Result<FolderScanResult, String> {
+    state.allow_root(Some(&app), std::path::Path::new(path));
     state
         .gallery
         .scan_folder(path, &state.thumbnail_path, mode)
@@ -91,14 +93,21 @@ pub async fn get_favourites(state: State<'_, AppState>) -> Result<Vec<Favourite>
 
 #[tauri::command]
 pub async fn get_favourite_photos(
+    app: AppHandle,
     state: State<'_, AppState>,
     folder_scope: Option<String>,
 ) -> Result<Vec<PhotoMetadata>, String> {
-    state
+    let photos = state
         .favourite
         .get_favourite_photos(folder_scope)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    for photo in &photos {
+        if let Some(parent) = std::path::Path::new(&photo.path).parent() {
+            state.allow_root(Some(&app), parent);
+        }
+    }
+    Ok(photos)
 }
 
 #[tauri::command]
@@ -200,12 +209,19 @@ pub async fn save_workspace(
 }
 
 #[tauri::command]
-pub async fn get_workspaces(state: State<'_, AppState>) -> Result<Vec<Workspace>, String> {
-    state
+pub async fn get_workspaces(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Vec<Workspace>, String> {
+    let workspaces = state
         .favourite
         .get_workspaces()
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    for workspace in &workspaces {
+        state.allow_root(Some(&app), std::path::Path::new(&workspace.root_path));
+    }
+    Ok(workspaces)
 }
 
 #[tauri::command]
