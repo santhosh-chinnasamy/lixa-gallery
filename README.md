@@ -12,7 +12,7 @@ Open a folder from a shoot, mark the frames worth keeping, and copy or move them
 
 [![GitHub release (latest by date)](https://img.shields.io/github/v/release/santhosh-chinnasamy/lixa-gallery?label=Latest%20Version)](https://github.com/santhosh-chinnasamy/lixa-gallery/releases/latest)
 
-Installers for macOS (Apple silicon and Intel), Windows, and Linux are on the [site](https://santhosh-chinnasamy.github.io/lixa-gallery/#install). The button for your machine downloads that release asset directly.
+Installers for macOS (Apple silicon), Windows, and Linux are on the [site](https://santhosh-chinnasamy.github.io/lixa-gallery/#install). The button for your machine downloads that release asset directly.
 
 The site is published with GitHub Pages from [`.github/workflows/pages.yml`](.github/workflows/pages.yml).
 

@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  archFromSignals,
   detectOs,
   formatReleaseDate,
   highlightKeys,
@@ -35,7 +34,7 @@ test('maps the real 0.7.5 asset names and skips updater tarballs', () => {
   assert.equal(parsed.version, '0.7.5');
   assert.equal(parsed.date, '2026-09-29');
   assert.match(parsed.assets['macos-arm'], /aarch64\.dmg$/);
-  assert.match(parsed.assets['macos-intel'], /x64\.dmg$/);
+  assert.equal(parsed.assets['macos-intel'], undefined);
   assert.match(parsed.assets['windows-exe'], /x64-setup\.exe$/);
   assert.match(parsed.assets['windows-msi'], /x64_en-US\.msi$/);
   assert.match(parsed.assets['linux-deb'], /amd64\.deb$/);
@@ -56,18 +55,11 @@ test('detects desktop OS and leaves phones alone', () => {
   assert.equal(detectOs('Mozilla/5.0 (Linux; Android 14)'), 'unknown');
 });
 
-test('tells Apple silicon from Intel, and admits when it cannot', () => {
-  assert.equal(archFromSignals({ architecture: 'arm' }), 'arm');
-  assert.equal(archFromSignals({ architecture: 'x86' }), 'intel');
-  assert.equal(archFromSignals({ renderer: 'ANGLE (Apple, Apple M2, Unspecified)' }), 'arm');
-  assert.equal(archFromSignals({ renderer: 'Intel Iris OpenGL Engine' }), 'intel');
-  assert.equal(archFromSignals({ renderer: 'llvmpipe' }), null);
-  assert.deepEqual(highlightKeys('mac', null), ['macos-arm', 'macos-intel']);
-  assert.deepEqual(highlightKeys('mac', 'arm'), ['macos-arm']);
-  assert.deepEqual(highlightKeys('windows', null), ['windows-exe']);
-  assert.equal(primaryChoice('linux', null).key, 'linux-appimage');
-  assert.equal(primaryChoice('mac', null).key, null);
-  assert.equal(primaryChoice('mac', 'intel').label, 'Download for macOS');
+test('highlights the right download for each OS', () => {
+  assert.deepEqual(highlightKeys('mac'), ['macos-arm']);
+  assert.deepEqual(highlightKeys('windows'), ['windows-exe']);
+  assert.equal(primaryChoice('linux').key, 'linux-appimage');
+  assert.deepEqual(primaryChoice('mac'), { key: 'macos-arm', label: 'Download for macOS' });
 });
 
 test('a later release refreshes asset URLs without dropping ones it omitted', () => {
