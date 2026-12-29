@@ -78,6 +78,12 @@ jobs:
       - name: frontend unit tests
         run: node --test scripts/*.test.mjs scripts/*.test.ts site/*.test.mjs
 
+      - name: design token guard
+        run: node scripts/check-design-tokens.mjs
+
+      - name: copy & vocabulary guard
+        run: node scripts/check-copy.mjs
+
       - name: build frontend
         run: yarn build
 

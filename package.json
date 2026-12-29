@@ -17,7 +17,9 @@
     "lint": "prettier --check .",
     "bump": "node scripts/bump-version.js",
     "site": "node site/build.mjs",
-    "site:test": "node --test site/changelog.test.mjs site/downloads.test.mjs"
+    "site:test": "node --test site/changelog.test.mjs site/downloads.test.mjs",
+    "design:tokens": "node scripts/check-design-tokens.mjs",
+    "copy:check": "node scripts/check-copy.mjs"
   },
   "dependencies": {
     "@tanstack/svelte-virtual": "^3.13.21",

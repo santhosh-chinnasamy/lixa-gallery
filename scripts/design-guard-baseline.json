@@ -1,0 +1,260 @@
+{
+  "version": 1,
+  "generatedFrom": "23786d3",
+  "designTokens": [
+    {
+      "file": "src/app.css",
+      "rule": "css-control-border-contrast",
+      "match": ".dark --border-strong #3a3a3a on --bg-app #141414",
+      "count": 1
+    },
+    {
+      "file": "src/app.css",
+      "rule": "css-control-border-contrast",
+      "match": ".dark --border-strong #3a3a3a on --bg-elevated #242424",
+      "count": 1
+    },
+    {
+      "file": "src/app.css",
+      "rule": "css-control-border-contrast",
+      "match": ".dark --sidebar-border #2e2e2e on --sidebar #1c1c1c",
+      "count": 1
+    },
+    {
+      "file": "src/app.css",
+      "rule": "css-control-border-contrast",
+      "match": ":root --border-strong #bababa on --bg-app #f3f3f3",
+      "count": 1
+    },
+    {
+      "file": "src/app.css",
+      "rule": "css-control-border-contrast",
+      "match": ":root --border-strong #bababa on --bg-elevated #ffffff",
+      "count": 1
+    },
+    {
+      "file": "src/app.css",
+      "rule": "css-control-border-contrast",
+      "match": ":root --sidebar-border #cfcfcf on --sidebar #ebebeb",
+      "count": 1
+    },
+    {
+      "file": "src/app.css",
+      "rule": "css-text-contrast",
+      "match": ".dark --fg-faint #6e6e6e on --bg-app #141414",
+      "count": 1
+    },
+    {
+      "file": "src/app.css",
+      "rule": "css-text-contrast",
+      "match": ".dark --fg-faint #6e6e6e on --bg-chrome #1c1c1c",
+      "count": 1
+    },
+    {
+      "file": "src/app.css",
+      "rule": "css-text-contrast",
+      "match": ".dark --fg-faint #6e6e6e on --bg-elevated #242424",
+      "count": 1
+    },
+    {
+      "file": "src/app.css",
+      "rule": "css-text-contrast",
+      "match": ":root --fg-faint #757575 on --bg-app #f3f3f3",
+      "count": 1
+    },
+    {
+      "file": "src/app.css",
+      "rule": "css-text-contrast",
+      "match": ":root --fg-faint #757575 on --bg-chrome #ebebeb",
+      "count": 1
+    },
+    {
+      "file": "src/app.css",
+      "rule": "pick-not-achromatic",
+      "match": ".dark --pick #d45959",
+      "count": 1
+    },
+    {
+      "file": "src/app.css",
+      "rule": "pick-not-achromatic",
+      "match": ":root --pick #c23b3b",
+      "count": 1
+    },
+    {
+      "file": "src/components/ControlBar.svelte",
+      "rule": "hardcoded-hex",
+      "match": "#c4a574",
+      "count": 1
+    },
+    {
+      "file": "src/components/ImageCard.svelte",
+      "rule": "photo-object-cover",
+      "match": "object-cover",
+      "count": 1
+    },
+    {
+      "file": "src/components/ImageCard.svelte",
+      "rule": "tailwind-pick-red",
+      "match": "hover:text-red-600",
+      "count": 1
+    },
+    {
+      "file": "src/components/ImageCard.svelte",
+      "rule": "tailwind-pick-red",
+      "match": "text-red-600",
+      "count": 1
+    },
+    {
+      "file": "src/components/ImageModal.svelte",
+      "rule": "hardcoded-hex",
+      "match": "#0e0e0e",
+      "count": 1
+    },
+    {
+      "file": "src/components/ImageModal.svelte",
+      "rule": "hardcoded-hex",
+      "match": "#1c1c1c",
+      "count": 6
+    },
+    {
+      "file": "src/components/ImageModal.svelte",
+      "rule": "hardcoded-hex",
+      "match": "#2e2e2e",
+      "count": 9
+    },
+    {
+      "file": "src/components/ImageModal.svelte",
+      "rule": "hardcoded-hex",
+      "match": "#9a9a9a",
+      "count": 17
+    },
+    {
+      "file": "src/components/ImageModal.svelte",
+      "rule": "hardcoded-hex",
+      "match": "#c4a574",
+      "count": 2
+    },
+    {
+      "file": "src/components/ImageModal.svelte",
+      "rule": "hardcoded-hex",
+      "match": "#d45959",
+      "count": 6
+    },
+    {
+      "file": "src/components/ImageModal.svelte",
+      "rule": "hardcoded-hex",
+      "match": "#ededed",
+      "count": 6
+    },
+    {
+      "file": "src/components/ImageModal.svelte",
+      "rule": "text-contrast",
+      "match": "#d45959 on #1c1c1c",
+      "count": 1
+    },
+    {
+      "file": "src/components/ImageModalControls.svelte",
+      "rule": "hardcoded-hex",
+      "match": "#1c1c1c",
+      "count": 1
+    },
+    {
+      "file": "src/components/ImageModalControls.svelte",
+      "rule": "hardcoded-hex",
+      "match": "#2e2e2e",
+      "count": 10
+    },
+    {
+      "file": "src/components/ImageModalControls.svelte",
+      "rule": "hardcoded-hex",
+      "match": "#9a9a9a",
+      "count": 2
+    },
+    {
+      "file": "src/components/ImageModalControls.svelte",
+      "rule": "hardcoded-hex",
+      "match": "#c4a574",
+      "count": 3
+    },
+    {
+      "file": "src/components/ImageModalControls.svelte",
+      "rule": "hardcoded-hex",
+      "match": "#d45959",
+      "count": 3
+    },
+    {
+      "file": "src/components/ImageModalControls.svelte",
+      "rule": "hardcoded-hex",
+      "match": "#ededed",
+      "count": 6
+    },
+    {
+      "file": "src/components/SlideshowModal.svelte",
+      "rule": "hardcoded-hex",
+      "match": "#0e0e0e",
+      "count": 3
+    },
+    {
+      "file": "src/components/SlideshowModal.svelte",
+      "rule": "hardcoded-hex",
+      "match": "#1c1c1c",
+      "count": 9
+    },
+    {
+      "file": "src/components/SlideshowModal.svelte",
+      "rule": "hardcoded-hex",
+      "match": "#2e2e2e",
+      "count": 37
+    },
+    {
+      "file": "src/components/SlideshowModal.svelte",
+      "rule": "hardcoded-hex",
+      "match": "#9a9a9a",
+      "count": 21
+    },
+    {
+      "file": "src/components/SlideshowModal.svelte",
+      "rule": "hardcoded-hex",
+      "match": "#c4a574",
+      "count": 16
+    },
+    {
+      "file": "src/components/SlideshowModal.svelte",
+      "rule": "hardcoded-hex",
+      "match": "#d45959",
+      "count": 8
+    },
+    {
+      "file": "src/components/SlideshowModal.svelte",
+      "rule": "hardcoded-hex",
+      "match": "#ededed",
+      "count": 30
+    },
+    {
+      "file": "src/components/SlideshowModal.svelte",
+      "rule": "text-contrast",
+      "match": "#d45959 on #1c1c1c",
+      "count": 1
+    }
+  ],
+  "copy": [
+    {
+      "file": "src/lib/i18n/en.json",
+      "rule": "banned-vocabulary",
+      "match": "clear current selection",
+      "count": 1
+    },
+    {
+      "file": "src/lib/i18n/en.json",
+      "rule": "banned-vocabulary",
+      "match": "workspace",
+      "count": 1
+    },
+    {
+      "file": "src/routes/+page.svelte",
+      "rule": "banned-vocabulary",
+      "match": "workspace",
+      "count": 1
+    }
+  ]
+}
