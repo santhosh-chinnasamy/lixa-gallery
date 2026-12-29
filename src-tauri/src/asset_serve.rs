@@ -8,7 +8,7 @@
 //! place means dev and release benchmarks see the same response semantics even
 //! though the transport differs.
 
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 use tauri::http::{header, HeaderMap, Response, StatusCode};
 
 /// Image extensions the dev asset endpoint and protocol handler may serve.
@@ -21,6 +21,67 @@ pub fn is_allowed_image(path: &Path) -> bool {
         .and_then(|ext| ext.to_str())
         .map(|ext| ALLOWED_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()))
         .unwrap_or(false)
+}
+
+/// Reject obviously unsafe path strings before any filesystem access.
+///
+/// Rejects empty strings, NUL bytes, and `..` segments using either `/` or `\`
+/// so a Windows-style traversal cannot sneak through on Unix.
+pub fn has_suspicious_path_pattern(raw: &str) -> bool {
+    if raw.is_empty() || raw.contains('\0') {
+        return true;
+    }
+    if raw.split(['/', '\\']).any(|segment| segment == "..") {
+        return true;
+    }
+    Path::new(raw)
+        .components()
+        .any(|component| matches!(component, Component::ParentDir))
+}
+
+/// Canonicalize `path` and ensure it remains inside at least one canonical root.
+///
+/// Component-aware `starts_with` prevents sibling-prefix confusion
+/// (`/root-2/a.jpg` is not inside `/root`) and canonicalization resolves
+/// symlinks before the check, catching symlink escapes.
+pub fn validate_path_in_roots(path: &Path, roots: &[PathBuf]) -> Result<PathBuf, StatusCode> {
+    let raw = path.to_string_lossy();
+    if !path.is_absolute()
+        || path.as_os_str().as_encoded_bytes().contains(&0)
+        || has_suspicious_path_pattern(&raw)
+    {
+        return Err(StatusCode::FORBIDDEN);
+    }
+
+    let canonical = match std::fs::canonicalize(path) {
+        Ok(canonical) => canonical,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return Err(StatusCode::NOT_FOUND);
+        }
+        Err(_) => return Err(StatusCode::FORBIDDEN),
+    };
+
+    for root in roots {
+        let Ok(canonical_root) = std::fs::canonicalize(root) else {
+            continue;
+        };
+        if canonical.starts_with(&canonical_root) {
+            return Ok(canonical);
+        }
+    }
+    Err(StatusCode::FORBIDDEN)
+}
+
+/// Validate `path` under `roots`, then serve it with the shared HTTP semantics.
+pub fn serve_file_in_roots(
+    path: &Path,
+    roots: &[PathBuf],
+    request_headers: &HeaderMap,
+) -> Response<Vec<u8>> {
+    match validate_path_in_roots(path, roots) {
+        Ok(canonical) => serve_file(&canonical, request_headers),
+        Err(status) => plain(status),
+    }
 }
 
 pub fn mime_for(path: &Path) -> &'static str {
@@ -257,5 +318,139 @@ mod tests {
             &HeaderMap::new(),
         );
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn suspicious_path_patterns_are_rejected() {
+        assert!(has_suspicious_path_pattern(""));
+        assert!(has_suspicious_path_pattern("/tmp/a\0b.jpg"));
+        assert!(has_suspicious_path_pattern("/tmp/../secret.jpg"));
+        assert!(has_suspicious_path_pattern("../secret.jpg"));
+        assert!(has_suspicious_path_pattern("/tmp/ok/../secret.jpg"));
+        assert!(has_suspicious_path_pattern(r"\tmp\..\secret.jpg"));
+        assert!(!has_suspicious_path_pattern("/tmp/photo.jpg"));
+        assert!(!has_suspicious_path_pattern("/tmp/file..name.jpg"));
+    }
+
+    #[test]
+    fn path_validation_allows_normal_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        let file = root.join("photo.jpg");
+        std::fs::write(&file, b"jpeg-bytes").unwrap();
+
+        let canonical = validate_path_in_roots(&file, std::slice::from_ref(&root)).unwrap();
+        assert_eq!(canonical, std::fs::canonicalize(&file).unwrap());
+        let response = serve_file_in_roots(&file, &[root], &HeaderMap::new());
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.body(), b"jpeg-bytes");
+    }
+
+    #[test]
+    fn path_validation_rejects_traversal() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        let outside = temp.path().join("secret.jpg");
+        std::fs::write(&outside, b"secret").unwrap();
+        let traversal = root.join("..").join("secret.jpg");
+
+        assert_eq!(
+            validate_path_in_roots(&traversal, &[root]),
+            Err(StatusCode::FORBIDDEN)
+        );
+    }
+
+    #[test]
+    fn path_validation_rejects_sibling_prefix() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("root");
+        let sibling = temp.path().join("root-2");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&sibling).unwrap();
+        let file = sibling.join("secret.jpg");
+        std::fs::write(&file, b"secret").unwrap();
+
+        assert_eq!(
+            validate_path_in_roots(&file, &[root]),
+            Err(StatusCode::FORBIDDEN)
+        );
+        let response = serve_file_in_roots(&file, &[temp.path().join("root")], &HeaderMap::new());
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn path_validation_rejects_symlink_escape() {
+        use std::os::unix::fs::symlink;
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("root");
+        let outside = temp.path().join("outside");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let secret = outside.join("secret.jpg");
+        std::fs::write(&secret, b"secret").unwrap();
+        symlink(&outside, root.join("escape")).unwrap();
+
+        let escaped = root.join("escape").join("secret.jpg");
+        assert_eq!(
+            validate_path_in_roots(&escaped, &[root]),
+            Err(StatusCode::FORBIDDEN)
+        );
+    }
+
+    #[test]
+    fn path_validation_rejects_nul_and_relative_paths() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().to_path_buf();
+
+        assert_eq!(
+            validate_path_in_roots(Path::new("/tmp/bad\0.jpg"), std::slice::from_ref(&root)),
+            Err(StatusCode::FORBIDDEN)
+        );
+        assert_eq!(
+            validate_path_in_roots(Path::new("relative/photo.jpg"), &[root]),
+            Err(StatusCode::FORBIDDEN)
+        );
+    }
+
+    #[test]
+    fn path_validation_returns_404_for_missing_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().to_path_buf();
+        let missing = root.join("missing.jpg");
+
+        assert_eq!(
+            validate_path_in_roots(&missing, &[root]),
+            Err(StatusCode::NOT_FOUND)
+        );
+    }
+
+    #[test]
+    fn path_validation_skips_missing_roots() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        let file = root.join("photo.png");
+        std::fs::write(&file, b"png").unwrap();
+
+        let result =
+            validate_path_in_roots(&file, &[temp.path().join("does-not-exist"), root.clone()]);
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn path_validation_rejects_non_image_extension() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        let file = root.join("secret.txt");
+        std::fs::write(&file, b"not an image").unwrap();
+
+        assert!(validate_path_in_roots(&file, std::slice::from_ref(&root)).is_ok());
+        let response = serve_file_in_roots(&file, &[root], &HeaderMap::new());
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
     }
 }

@@ -35,15 +35,22 @@ fn thumbnail_uri_tail(uri: &str) -> Option<&str> {
 
 /// Percent-decode the protocol path and restore a leading `/` on Unix when
 /// WebKit already decoded `%2F` and dropped it from the URI path form.
-fn decode_source_path(encoded: &str) -> String {
+/// Returns `None` for empty paths, NUL bytes (`%00`), or `..` segments.
+fn decode_source_path(encoded: &str) -> Option<String> {
+    if encoded.is_empty() {
+        return None;
+    }
     let mut path = percent_decode_str(encoded).decode_utf8_lossy().into_owned();
+    if asset_serve::has_suspicious_path_pattern(&path) {
+        return None;
+    }
     #[cfg(unix)]
     {
-        if !path.is_empty() && !path.starts_with('/') {
+        if !path.starts_with('/') {
             path.insert(0, '/');
         }
     }
-    path
+    Some(path)
 }
 
 #[cfg(test)]
@@ -105,11 +112,24 @@ pub fn run() {
 
                     let headers = request.headers().clone();
                     let thumb_request = infra::thumbnail_cache::parse_thumbnail_request(tail);
-                    let original_path =
-                        std::path::PathBuf::from(decode_source_path(thumb_request.path));
+                    let Some(decoded_path) = decode_source_path(thumb_request.path) else {
+                        responder.respond(webp_response(403, Vec::new()));
+                        return;
+                    };
+                    let original_path = std::path::PathBuf::from(decoded_path);
 
                     let state = app_handle.state::<AppState>();
                     let thumb_dir = state.thumbnail_path.clone();
+                    let thumb_roots = vec![std::path::PathBuf::from(&thumb_dir)];
+                    let allowed_roots = state.allowed_roots_snapshot();
+                    let original_path =
+                        match asset_serve::validate_path_in_roots(&original_path, &allowed_roots) {
+                            Ok(canonical) => canonical,
+                            Err(status) => {
+                                responder.respond(webp_response(status.as_u16(), Vec::new()));
+                                return;
+                            }
+                        };
 
                     // TIFF on Windows and Linux cannot be painted by the webview.
                     // The viewer asks for a decoded WebP instead of the original.
@@ -122,12 +142,11 @@ pub fn run() {
                             .await
                         {
                             Ok(preview_path) => {
-                                let preview = std::path::Path::new(&preview_path);
-                                if preview.is_file() {
-                                    responder.respond(asset_serve::serve_file(preview, &headers));
-                                } else {
-                                    responder.respond(webp_response(404, Vec::new()));
-                                }
+                                responder.respond(asset_serve::serve_file_in_roots(
+                                    std::path::Path::new(&preview_path),
+                                    &thumb_roots,
+                                    &headers,
+                                ));
                             }
                             Err(err) => {
                                 log::warn!(
@@ -157,7 +176,11 @@ pub fn run() {
                     // Shared 200/206/304/404 semantics with the dev middleware
                     // (asset_serve mirrors vite.config.ts behaviour).
                     if thumb_full_path.is_file() {
-                        responder.respond(asset_serve::serve_file(&thumb_full_path, &headers));
+                        responder.respond(asset_serve::serve_file_in_roots(
+                            &thumb_full_path,
+                            &thumb_roots,
+                            &headers,
+                        ));
                         return;
                     }
 
@@ -168,13 +191,11 @@ pub fn run() {
                         .await
                     {
                         Ok(generated_path) => {
-                            let generated = std::path::Path::new(&generated_path);
-                            if generated.is_file() {
-                                responder.respond(asset_serve::serve_file(generated, &headers));
-                            } else {
-                                // Never mislabel a JPEG/original as image/webp.
-                                responder.respond(webp_response(404, Vec::new()));
-                            }
+                            responder.respond(asset_serve::serve_file_in_roots(
+                                std::path::Path::new(&generated_path),
+                                &thumb_roots,
+                                &headers,
+                            ));
                         }
                         Err(_) => {
                             responder.respond(webp_response(404, Vec::new()));
@@ -281,12 +302,49 @@ pub fn run() {
                     fs,
                 );
 
+                let mut initial_roots = Vec::new();
+                match std::fs::canonicalize(&thumbnail_path) {
+                    Ok(canonical) => initial_roots.push(canonical),
+                    Err(err) => log::warn!(
+                        "Could not canonicalize thumbnail directory {}: {err}",
+                        thumbnail_path.display()
+                    ),
+                }
+                if !initial_roots.iter().any(|root| root == &thumbnail_path) {
+                    initial_roots.push(thumbnail_path.clone());
+                }
+
                 app_handle.manage(AppState {
                     gallery,
                     favourite,
                     thumbnail_path: thumbnail_path.to_string_lossy().to_string(),
                     export_cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                    allowed_roots: std::sync::Arc::new(std::sync::RwLock::new(initial_roots)),
                 });
+
+                let state = app_handle.state::<AppState>();
+                state.allow_root(Some(&app_handle), &thumbnail_path);
+                match state.favourite.get_workspaces().await {
+                    Ok(workspaces) => {
+                        for workspace in workspaces {
+                            state.allow_root(
+                                Some(&app_handle),
+                                std::path::Path::new(&workspace.root_path),
+                            );
+                        }
+                    }
+                    Err(err) => log::warn!("Could not load workspaces for asset scope: {err}"),
+                }
+                match state.favourite.get_favourites().await {
+                    Ok(favourites) => {
+                        for favourite in favourites {
+                            if let Some(parent) = std::path::Path::new(&favourite.path).parent() {
+                                state.allow_root(Some(&app_handle), parent);
+                            }
+                        }
+                    }
+                    Err(err) => log::warn!("Could not load favourites for asset scope: {err}"),
+                }
             });
             Ok(())
         })
@@ -313,7 +371,7 @@ mod protocol_tests {
 
     #[test]
     fn decode_restores_unix_root_for_legacy_webkit_tail() {
-        let decoded = decode_source_path("home/santhosh/Pictures/a.JPG");
+        let decoded = decode_source_path("home/santhosh/Pictures/a.JPG").unwrap();
         assert_eq!(decoded, "/home/santhosh/Pictures/a.JPG");
     }
 
@@ -321,10 +379,54 @@ mod protocol_tests {
     fn decode_path_query_value_keeps_absolute_path() {
         let decoded = decode_source_path(
             "%2Fhome%2Fsanthosh%2FPictures%2Fmarriage%2F100MSDCF%2FDSC04630.JPG",
-        );
+        )
+        .unwrap();
         assert_eq!(
             decoded,
             "/home/santhosh/Pictures/marriage/100MSDCF/DSC04630.JPG"
+        );
+    }
+
+    #[test]
+    fn decode_rejects_encoded_traversal_nul_and_empty_paths() {
+        assert_eq!(decode_source_path(""), None);
+        assert_eq!(decode_source_path("%2e%2e%2Fsecret.jpg"), None);
+        assert_eq!(decode_source_path("/%2e%2e%2Fsecret.jpg"), None);
+        assert_eq!(decode_source_path("%2E%2E/secret.jpg"), None);
+        assert_eq!(decode_source_path("/tmp/photo.jpg%00.png"), None);
+        assert_eq!(decode_source_path("%00"), None);
+        assert_eq!(decode_source_path("/tmp/../secret.jpg"), None);
+    }
+
+    #[test]
+    fn decode_does_not_double_decode_percent_traversal() {
+        let decoded = decode_source_path("%252e%252e%252fsecret.jpg").unwrap();
+        assert!(
+            decoded.contains("%2e%2e"),
+            "double-encoded bytes must stay literal: {decoded}"
+        );
+        assert!(!decoded.contains(".."));
+    }
+
+    #[test]
+    fn validate_rejects_sibling_prefix_and_accepts_absolute_allowed_path() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("root");
+        let sibling = temp.path().join("root-2");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&sibling).unwrap();
+        let valid = root.join("photo.jpg");
+        std::fs::write(&valid, b"image").unwrap();
+        let sibling_file = sibling.join("photo.jpg");
+        std::fs::write(&sibling_file, b"image").unwrap();
+
+        let roots = vec![root];
+
+        let canonical = crate::asset_serve::validate_path_in_roots(&valid, &roots).unwrap();
+        assert_eq!(canonical, std::fs::canonicalize(&valid).unwrap());
+        assert_eq!(
+            crate::asset_serve::validate_path_in_roots(&sibling_file, &roots),
+            Err(tauri::http::StatusCode::FORBIDDEN)
         );
     }
 

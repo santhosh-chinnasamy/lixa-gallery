@@ -132,16 +132,37 @@ function serveFile(req, res, filePath) {
  * `__lixa_thumb__` for cached thumbs/previews, `__lixa_asset__` for originals.
  */
 function lixaMediaPlugin(allowedRoots) {
-  const roots = allowedRoots.filter(Boolean).map((root) => path.resolve(root));
+  const roots = allowedRoots.filter(Boolean).map((root) => {
+    const resolved = path.resolve(root);
+    try {
+      return fs.realpathSync(resolved);
+    } catch {
+      return resolved;
+    }
+  });
+
+  function isWithin(root, candidate) {
+    const prefix = root.endsWith(path.sep) ? root : root + path.sep;
+    return candidate === root || candidate.startsWith(prefix);
+  }
 
   function allowed(filePath, extensions) {
+    if (typeof filePath !== 'string' || filePath.length === 0) return false;
+    if (filePath.includes('\0')) return false;
+    if (filePath.split(/[\\/]+/).some((segment) => segment === '..')) {
+      return false;
+    }
     const resolved = path.resolve(filePath);
     if (!extensions.includes(path.extname(resolved).slice(1).toLowerCase())) {
       return false;
     }
-    return roots.some(
-      (root) => resolved === root || resolved.startsWith(root + path.sep),
-    );
+    let realFile;
+    try {
+      realFile = fs.realpathSync(resolved);
+    } catch {
+      return false;
+    }
+    return roots.some((root) => isWithin(root, realFile));
   }
 
   return {
