@@ -20,12 +20,31 @@ function texts(items) {
 }
 
 test('parses every release-please version in CHANGELOG.md', () => {
-  assert.deepEqual(
-    versions.map((entry) => entry.version),
-    ['0.7.5', '0.7.4', '0.7.3', '0.7.2', '0.7.1'],
+  const headings = changelog.match(
+    /^## \[?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\]?.*\(\d{4}-\d{2}-\d{2}\)/gm,
   );
-  assert.equal(versions[0].date, '2026-09-29');
-  assert.match(versions[0].compareUrl, /lixa-gallery-v0\.7\.4\.\.\.lixa-gallery-v0\.7\.5/);
+  const expectedCount = headings ? headings.length : 0;
+  assert.equal(versions.length, expectedCount);
+  assert.ok(versions.length >= 5, `expected at least 5 versions, got ${versions.length}`);
+
+  for (const entry of versions) {
+    assert.match(entry.version, /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/);
+    assert.match(entry.date, /^\d{4}-\d{2}-\d{2}$/);
+    assert.match(entry.compareUrl, /\/compare\/lixa-gallery-v.+?\.\.\.lixa-gallery-v/);
+  }
+
+  assert.deepEqual(versions.slice(-5).map((entry) => entry.version), [
+    '0.7.5',
+    '0.7.4',
+    '0.7.3',
+    '0.7.2',
+    '0.7.1',
+  ]);
+
+  const v075 = versions.find((entry) => entry.version === '0.7.5');
+  assert.ok(v075, 'missing 0.7.5');
+  assert.equal(v075.date, '2026-09-29');
+  assert.match(v075.compareUrl, /lixa-gallery-v0\.7\.4\.\.\.lixa-gallery-v0\.7\.5/);
 });
 
 test('keeps product notes in front and folds CI, Nix and refactors', () => {
