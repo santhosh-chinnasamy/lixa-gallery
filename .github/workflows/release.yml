@@ -43,12 +43,13 @@ jobs:
       - name: Sync Cargo and Tauri files in Release PR
         if: ${{ steps.release.outputs.pr }}
         run: |
-          node scripts/bump-version.js ${{ fromJson(steps.release.outputs.pr).version }}
+          VERSION="$(node -e "const v = JSON.parse(require('node:fs').readFileSync('package.json', 'utf8')).version; if (!v) process.exit(1); console.log(v);")"
+          node scripts/bump-version.js "${VERSION}"
           if [ -n "$(git status --porcelain src-tauri/)" ]; then
             git config user.name "github-actions[bot]"
             git config user.email "github-actions[bot]@users.noreply.github.com"
             git add src-tauri/
-            git commit -m "chore: sync src-tauri files to v${{ fromJson(steps.release.outputs.pr).version }}"
+            git commit -m "chore: sync src-tauri files to v${VERSION}"
             git push
           fi
 
