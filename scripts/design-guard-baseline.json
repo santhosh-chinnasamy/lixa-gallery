@@ -5,79 +5,13 @@
     {
       "file": "src/app.css",
       "rule": "css-control-border-contrast",
-      "match": ".dark --border-strong #3a3a3a on --bg-app #141414",
-      "count": 1
-    },
-    {
-      "file": "src/app.css",
-      "rule": "css-control-border-contrast",
-      "match": ".dark --border-strong #3a3a3a on --bg-elevated #242424",
-      "count": 1
-    },
-    {
-      "file": "src/app.css",
-      "rule": "css-control-border-contrast",
       "match": ".dark --sidebar-border #2e2e2e on --sidebar #1c1c1c",
       "count": 1
     },
     {
       "file": "src/app.css",
       "rule": "css-control-border-contrast",
-      "match": ":root --border-strong #bababa on --bg-app #f3f3f3",
-      "count": 1
-    },
-    {
-      "file": "src/app.css",
-      "rule": "css-control-border-contrast",
-      "match": ":root --border-strong #bababa on --bg-elevated #ffffff",
-      "count": 1
-    },
-    {
-      "file": "src/app.css",
-      "rule": "css-control-border-contrast",
       "match": ":root --sidebar-border #cfcfcf on --sidebar #ebebeb",
-      "count": 1
-    },
-    {
-      "file": "src/app.css",
-      "rule": "css-text-contrast",
-      "match": ".dark --fg-faint #6e6e6e on --bg-app #141414",
-      "count": 1
-    },
-    {
-      "file": "src/app.css",
-      "rule": "css-text-contrast",
-      "match": ".dark --fg-faint #6e6e6e on --bg-chrome #1c1c1c",
-      "count": 1
-    },
-    {
-      "file": "src/app.css",
-      "rule": "css-text-contrast",
-      "match": ".dark --fg-faint #6e6e6e on --bg-elevated #242424",
-      "count": 1
-    },
-    {
-      "file": "src/app.css",
-      "rule": "css-text-contrast",
-      "match": ":root --fg-faint #757575 on --bg-app #f3f3f3",
-      "count": 1
-    },
-    {
-      "file": "src/app.css",
-      "rule": "css-text-contrast",
-      "match": ":root --fg-faint #757575 on --bg-chrome #ebebeb",
-      "count": 1
-    },
-    {
-      "file": "src/app.css",
-      "rule": "pick-not-achromatic",
-      "match": ".dark --pick #d45959",
-      "count": 1
-    },
-    {
-      "file": "src/app.css",
-      "rule": "pick-not-achromatic",
-      "match": ":root --pick #c23b3b",
       "count": 1
     },
     {

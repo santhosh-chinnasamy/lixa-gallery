@@ -2,28 +2,59 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Bundled local Inter variable font (no remote CDN). JetBrains Mono and
+   Inter woff2 subsets are follow-up assets; until then --font-mono falls
+   back to the system monospace stack below. */
+@font-face {
+  font-family: 'Inter';
+  src: url('./assets/fonts/Inter.ttf') format('truetype');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
 @layer base {
   :root {
     color-scheme: light;
 
-    /* Workbench system UI face (no bundled web font). */
+    /* Workbench system UI face (bundled local Inter first). */
     --font-ui:
-      system-ui, -apple-system, 'Segoe UI', 'Ubuntu', 'Cantarell', 'Noto Sans',
-      sans-serif;
+      'Inter', system-ui, -apple-system, 'Segoe UI', 'Ubuntu', 'Cantarell',
+      'Noto Sans', sans-serif;
+    --font-mono:
+      'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
+      monospace;
 
     /* Workbench surfaces and ink (light). */
     --bg-app: #f3f3f3;
     --bg-chrome: #ebebeb;
     --bg-elevated: #ffffff;
     --bg-well: #dcdcdc;
-    --border-strong: #bababa;
+    --border-strong: #80807b;
     --fg: #1a1a1a;
     --fg-muted: #5c5c5c;
-    --fg-faint: #757575;
+    --fg-faint: #666666;
     --wb-accent: #8a6a3d;
     --wb-accent-fg: #ffffff;
-    --pick: #c23b3b;
+    --pick: #1f1f1f;
+    --pick-fg: #ffffff;
     --focus-ring: 0 0 0 2px #f3f3f3, 0 0 0 4px #8a6a3d;
+
+    /* Calibrated Hybrid tokens (light archival parity). */
+    --lx-bg-app: #f3f3f3;
+    --lx-bg-chrome: #ebebeb;
+    --lx-bg-elevated: #ffffff;
+    --lx-bg-well: #dcdcdc;
+    --lx-fg: #1a1a1a;
+    --lx-fg-muted: #5c5c5c;
+    --lx-fg-faint: #666666;
+    --lx-border-strong: #80807b;
+    --lx-accent: #8a6a3d;
+    --lx-accent-fg: #ffffff;
+    --lx-pick: #1f1f1f;
+    --lx-pick-fg: #ffffff;
+    --lx-reject-opacity: 0.42;
+    --lx-loupe-midgrey: #777777;
 
     /* shadcn HSL tokens remapped to the Workbench palette. */
     --background: 0 0% 95%;
@@ -56,7 +87,7 @@
 
     --ring: 35 39% 39%;
 
-    --radius: 0.25rem;
+    --radius: 0.5rem;
 
     --sidebar: #ebebeb;
     --sidebar-foreground: #1a1a1a;
@@ -78,14 +109,31 @@
     --bg-chrome: #1c1c1c;
     --bg-elevated: #242424;
     --bg-well: #0e0e0e;
-    --border-strong: #3a3a3a;
+    --border-strong: #757575;
     --fg: #ededed;
     --fg-muted: #9a9a9a;
-    --fg-faint: #6e6e6e;
-    --wb-accent: #c4a574;
+    --fg-faint: #8e8e8e;
+    --wb-accent: #c9ac7c;
     --wb-accent-fg: #141414;
-    --pick: #d45959;
-    --focus-ring: 0 0 0 2px #141414, 0 0 0 4px #c4a574;
+    --pick: #f5f5f5;
+    --pick-fg: #141414;
+    --focus-ring: 0 0 0 2px #141414, 0 0 0 4px #c9ac7c;
+
+    /* Calibrated Hybrid tokens (dark calibrated neutral, primary). */
+    --lx-bg-app: #141414;
+    --lx-bg-chrome: #1c1c1c;
+    --lx-bg-elevated: #242424;
+    --lx-bg-well: #0e0e0e;
+    --lx-fg: #ededed;
+    --lx-fg-muted: #9a9a9a;
+    --lx-fg-faint: #8e8e8e;
+    --lx-border-strong: #757575;
+    --lx-accent: #c9ac7c;
+    --lx-accent-fg: #141414;
+    --lx-pick: #f5f5f5;
+    --lx-pick-fg: #141414;
+    --lx-reject-opacity: 0.42;
+    --lx-loupe-midgrey: #777777;
 
     /* shadcn HSL tokens remapped to the Workbench palette. */
     --background: 0 0% 8%;
@@ -103,7 +151,7 @@
     --border: 0 0% 18%;
     --input: 0 0% 18%;
 
-    --primary: 37 40% 61%;
+    --primary: 37 42% 64%;
     --primary-foreground: 0 0% 8%;
 
     --secondary: 0 0% 14%;
@@ -116,16 +164,16 @@
     --destructive: 0 59% 59%;
     --destructive-foreground: 0 0% 98%;
 
-    --ring: 37 40% 61%;
+    --ring: 37 42% 64%;
 
     --sidebar: #1c1c1c;
     --sidebar-foreground: #ededed;
-    --sidebar-primary: #c4a574;
+    --sidebar-primary: #c9ac7c;
     --sidebar-primary-foreground: #141414;
     --sidebar-accent: #2b2b2b;
     --sidebar-accent-foreground: #ededed;
     --sidebar-border: #2e2e2e;
-    --sidebar-ring: #c4a574;
+    --sidebar-ring: #c9ac7c;
   }
 }
 
@@ -173,7 +221,7 @@ body {
 
 /* Smooth image transitions */
 img {
-  transition: opacity 0.3s ease-in-out;
+  transition: opacity 150ms ease-out;
 }
 
 /* Custom scrollbar for webkit browsers */
