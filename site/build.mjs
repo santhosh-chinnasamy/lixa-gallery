@@ -66,7 +66,6 @@ function applyTokens(html, release) {
     'date-iso': release.date || '',
     fallback: release.fallbackUrl || FALLBACK_URL,
     'macos-arm': url('macos-arm'),
-    'macos-intel': url('macos-intel'),
     'windows-exe': url('windows-exe'),
     'windows-msi': url('windows-msi'),
     'linux-deb': url('linux-deb'),
@@ -79,7 +78,6 @@ function applyTokens(html, release) {
       fallbackUrl: release.fallbackUrl || FALLBACK_URL,
       assets: {
         'macos-arm': assets['macos-arm'] || '',
-        'macos-intel': assets['macos-intel'] || '',
         'windows-exe': assets['windows-exe'] || '',
         'windows-msi': assets['windows-msi'] || '',
         'linux-deb': assets['linux-deb'] || '',

@@ -55,13 +55,6 @@ export function parseGithubRelease(data) {
         named,
         (asset) => /\.dmg$/i.test(asset.name) && /aarch64|arm64/i.test(asset.name),
       ),
-      'macos-intel': pick(
-        named,
-        (asset) =>
-          /\.dmg$/i.test(asset.name) &&
-          /(x64|x86_64|amd64)/i.test(asset.name) &&
-          !/aarch64|arm64/i.test(asset.name),
-      ),
       'windows-exe': setup?.browser_download_url || null,
       'windows-msi': pick(named, (asset) => /\.msi$/i.test(asset.name)),
       'linux-deb': pick(named, (asset) => /\.deb$/i.test(asset.name)),
@@ -94,26 +87,10 @@ export function detectOs(ua) {
   return 'unknown';
 }
 
-/**
- * Apple silicon vs Intel. `architecture` comes from userAgentData;
- * `renderer` is the WebGL unmasked renderer, used when the high-entropy
- * hint is missing (Safari). Null means we could not tell, so both Mac
- * disk images should be offered.
- */
-export function archFromSignals({ architecture = '', renderer = '' } = {}) {
-  if (/arm/i.test(architecture)) return 'arm';
-  if (/x86|x64/i.test(architecture)) return 'intel';
-  if (/Apple M\d|Apple GPU/i.test(renderer)) return 'arm';
-  if (/Intel/i.test(renderer)) return 'intel';
-  return null;
-}
-
-export function highlightKeys(os, arch) {
+export function highlightKeys(os) {
   if (os === 'windows') return ['windows-exe'];
   if (os === 'linux') return ['linux-deb', 'linux-rpm', 'linux-appimage'];
-  if (os === 'mac' && arch === 'arm') return ['macos-arm'];
-  if (os === 'mac' && arch === 'intel') return ['macos-intel'];
-  if (os === 'mac') return ['macos-arm', 'macos-intel'];
+  if (os === 'mac') return ['macos-arm'];
   return [];
 }
 
@@ -123,26 +100,11 @@ export function hintText(highlighted) {
   return '';
 }
 
-export function primaryChoice(os, arch) {
+export function primaryChoice(os) {
   if (os === 'windows') return { key: 'windows-exe', label: 'Download for Windows' };
   if (os === 'linux') return { key: 'linux-appimage', label: 'Download for Linux' };
-  if (os === 'mac' && arch === 'arm') return { key: 'macos-arm', label: 'Download for macOS' };
-  if (os === 'mac' && arch === 'intel') return { key: 'macos-intel', label: 'Download for macOS' };
-  if (os === 'mac') return { key: null, label: 'Download for macOS' };
+  if (os === 'mac') return { key: 'macos-arm', label: 'Download for macOS' };
   return { key: null, label: 'Download' };
-}
-
-function webglRenderer() {
-  try {
-    const canvas = document.createElement('canvas');
-    const gl = canvas.getContext('webgl') || canvas.getContext('experimental-webgl');
-    if (!gl) return '';
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    if (!ext) return '';
-    return gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '';
-  } catch {
-    return '';
-  }
 }
 
 function readBaked() {
@@ -162,7 +124,7 @@ function readBaked() {
   }
 }
 
-export function applyDom(release, os, arch) {
+export function applyDom(release, os) {
   document.querySelectorAll('[data-release-version]').forEach((el) => {
     if (release.version) el.textContent = release.version;
   });
@@ -177,7 +139,7 @@ export function applyDom(release, os, arch) {
     el.setAttribute('href', release.assets[key] || release.fallbackUrl || FALLBACK_URL);
   });
 
-  const highlighted = highlightKeys(os, arch);
+  const highlighted = highlightKeys(os);
   const hint = hintText(highlighted);
   document.querySelectorAll('[data-dl]').forEach((el) => {
     el.classList.toggle('is-yours', highlighted.includes(el.getAttribute('data-dl')));
@@ -190,31 +152,17 @@ export function applyDom(release, os, arch) {
 
   const primary = document.getElementById('primary-download');
   if (primary) {
-    const choice = primaryChoice(os, arch);
+    const choice = primaryChoice(os);
     primary.textContent = choice.label;
     primary.href =
       choice.key && release.assets[choice.key] ? release.assets[choice.key] : '#install';
   }
 }
 
-async function detectMacArch() {
-  let architecture = '';
-  try {
-    if (navigator.userAgentData?.getHighEntropyValues) {
-      const values = await navigator.userAgentData.getHighEntropyValues(['architecture']);
-      architecture = values?.architecture || '';
-    }
-  } catch {
-    architecture = '';
-  }
-  return archFromSignals({ architecture, renderer: webglRenderer() });
-}
-
 async function boot() {
   const baked = readBaked();
   const os = detectOs(navigator.userAgent);
-  const arch = os === 'mac' ? await detectMacArch() : null;
-  applyDom(baked, os, arch);
+  applyDom(baked, os);
 
   try {
     const response = await fetch(LATEST_API, {
@@ -222,7 +170,7 @@ async function boot() {
     });
     if (!response.ok) return;
     const fresh = parseGithubRelease(await response.json());
-    applyDom(mergeRelease(baked, fresh), os, arch);
+    applyDom(mergeRelease(baked, fresh), os);
   } catch {
     // Baked asset URLs stay. Missing ones already point at /releases/latest.
   }
