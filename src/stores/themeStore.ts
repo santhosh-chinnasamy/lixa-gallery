@@ -5,12 +5,12 @@ export type ThemePreference = 'system' | 'light' | 'dark';
 const STORAGE_KEY = 'theme';
 
 function readPreference(): ThemePreference {
-  if (typeof localStorage === 'undefined') return 'system';
+  if (typeof localStorage === 'undefined') return 'dark';
   const stored = localStorage.getItem(STORAGE_KEY);
   if (stored === 'light' || stored === 'dark' || stored === 'system') {
     return stored;
   }
-  return 'system';
+  return 'dark';
 }
 
 function systemIsDark(): boolean {

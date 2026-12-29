@@ -62,13 +62,23 @@ const config: Config = {
 					ring: "var(--sidebar-ring)"
 				}
 			},
+			// Default Tailwind spacing already provides 1..12
+			// (0.25rem steps = 4px..48px); no spacing override needed.
 			borderRadius: {
-				lg: "var(--radius)",
-				md: "calc(var(--radius) - 2px)",
-				sm: "calc(var(--radius) - 4px)"
+				sm: "4px",
+				DEFAULT: "6px",
+				md: "6px",
+				lg: "8px",
+				xl: "12px",
+				full: "9999px"
+			},
+			transitionDuration: {
+				DEFAULT: "150ms",
+				lx: "150ms"
 			},
 			fontFamily: {
-				sans: ["var(--font-ui)", ...fontFamily.sans]
+				sans: ["var(--font-ui)", ...fontFamily.sans],
+				mono: ["var(--font-mono)", ...fontFamily.mono]
 			}
 		}
 	},

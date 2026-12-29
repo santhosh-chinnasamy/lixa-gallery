@@ -547,7 +547,7 @@ function createGridFitStore() {
     typeof localStorage !== 'undefined'
       ? localStorage.getItem(STORAGE_KEY)
       : null;
-  const initialValue: GridFit = stored === 'fit' ? 'fit' : 'fill';
+  const initialValue: GridFit = stored === 'fill' ? 'fill' : 'fit';
   const { subscribe, set } = writable<GridFit>(initialValue);
 
   return {
