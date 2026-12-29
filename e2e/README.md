@@ -104,6 +104,20 @@ node e2e/lib/check_budgets.mjs e2e/out/pr --skip-missing
 
 `e2e/budgets.json` holds the release budgets from the 24 Nov report (cold A visible grid, mid-decode switch-back, scroll flick max frame, viewer arrows, cull picks, failed JPEG cells, and decode-switch sweep failures). Override the file with `LIXA_BUDGETS`; set `LIXA_STRICT_COLD=1` to fail when cache drops did not run, and `LIXA_SKIP_BUDGETS=1` to skip the gate while keeping plots/flamegraphs.
 
+## UI review screenshots
+
+Deterministic, reusable screenshot capture for UI/UX review, reusing this harness (no Vite, fixtures fetch, budgets, or charts):
+
+```bash
+./e2e/ui-review.sh
+LIXA_THEME=light ./e2e/ui-review.sh
+LIXA_BIN=/path/to/lixa-gallery LIXA_FOLDER=/path/to/photos ./e2e/ui-review.sh
+```
+
+Defaults: `LIXA_BIN=src-tauri/target/release/lixa-gallery`, `LIXA_OUT=e2e/out/ui-review`, `LIXA_DISPLAY=:99`, `LIXA_SCREEN=1440x900x24`, `LIXA_THEME=both` (`light`, `dark`, or `both`), `LIXA_TIMEOUT=420`, `LIXA_FRESH=1`. `LIXA_SETS` defaults to `~/Pictures/load-test/sets` if present, else `e2e/fixtures/sets`; `LIXA_FOLDER` defaults to `$LIXA_SETS/B-mixed-500`, else `E-export`, else `A-flat-2000`; `LIXA_NESTED_FOLDER` defaults to `$LIXA_SETS/C-nested` if present. With `LIXA_FRESH=1` the wrapper first deletes `$LIXA_OUT/xdg`, `$LIXA_OUT/screenshots`, and `$LIXA_OUT/manifest.json`, so every run starts from a reproducible first-run state (empty landing, empty picks, no stale shots); set `LIXA_FRESH=0` to keep the prior profile.
+
+`e2e/scenarios/ui-review.mjs` writes `manifest.json` (timestamp, bin, folder, nested folder, theme mode, viewport, per-shot group/route/theme/actualTheme/note/snapshot, non-fatal errors) and `screenshots/<name>.png` (plus `*-root.png` when captured under Xvfb) under `LIXA_OUT`. The expanded capture covers 33 shots (`light-core`, `light-states`, `dark-parity` groups; shot 16 is skipped with a manifest note when no nested folder is set): empty landing and empty picks, grid with cull marks and Picked/Rejected filters, View options popover, Fit/Fill framing, collapsed sidebar, `?` shortcut overlays (grid and viewer), viewer with decoded-image waits, zoom, info panel, slideshow, nested folder tree, picks Current/All-folders tabs, clear-confirmation modal, export modal with Select Folders checklist, all Settings sections, and dark-parity shots ending on the resume landing. Export and clear modals are only ever dismissed with Cancel/Escape — no copy/move/delete/clear-confirm is executed. Browsing is read-only against `LIXA_FOLDER`/`LIXA_NESTED_FOLDER` and uses an isolated XDG profile under `LIXA_OUT/xdg`, so cull marks never touch user photos or the real profile.
+
 ## What it drives
 
 `e2e/scenarios/run-all.mjs` opens the real window through tauri-driver. Timed folder opens use the sidebar **Recent Folders** button, which calls the same `loadPath` as a click on a previous session. On a fresh profile the harness writes `localStorage.recent_folders` and reloads, then clicks that button. `openFolder(..., { forceDialog: true })` also drives the GTK chooser (Ctrl+L, paste, Return, then a click on Open). On Xvfb the location bar accepts the path, but activating Open is unreliable; the timed path does not depend on it.
