@@ -6,7 +6,7 @@
       "package-name": "lixa-gallery",
       "changelog-path": "CHANGELOG.md",
       "bump-minor-pre-major": true,
-      "bump-patch-for-minor-pre-major": true,
+      "bump-patch-for-minor-pre-major": false,
       "extra-files": ["src-tauri/tauri.conf.json"]
     }
   }
