@@ -5,7 +5,6 @@ import { reportError } from '$lib/logger';
 import {
   photos,
   isLoading,
-  favorites,
   currentFolder,
   folderGeneration,
   recentFolders,
@@ -198,14 +197,4 @@ function formatFailureNote(failures: ExportFailure[]): string {
   const more = extra > 0 ? `; and ${extra} more` : '';
   const noun = failures.length === 1 ? 'file failed' : 'files failed';
   return `${failures.length} ${noun} (${detail}${more})`;
-}
-
-export async function clearFavorites() {
-  const confirmed = await confirm(
-    'Are you sure you want to clear all picks? This action cannot be undone.',
-  );
-
-  if (confirmed) {
-    await favorites.clear();
-  }
 }

@@ -586,28 +586,6 @@ function createExpandedFoldersStore() {
 
 export const expandedFolders = createExpandedFoldersStore();
 
-function createExplorerWidthStore() {
-  const STORAGE_KEY = 'explorer_width';
-  const initialValue = Number(
-    typeof localStorage !== 'undefined'
-      ? localStorage.getItem(STORAGE_KEY) || '250'
-      : '250',
-  );
-  const { subscribe, set } = writable<number>(initialValue);
-
-  return {
-    subscribe,
-    set: (width: number) => {
-      if (typeof localStorage !== 'undefined') {
-        localStorage.setItem(STORAGE_KEY, width.toString());
-      }
-      set(width);
-    },
-  };
-}
-
-export const explorerWidth = createExplorerWidthStore();
-
 function createRecentFoldersStore() {
   const STORAGE_KEY = 'recent_folders';
   const initialValue = JSON.parse(
