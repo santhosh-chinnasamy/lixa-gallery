@@ -8,6 +8,7 @@
   import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
   import DownloadIcon from '@lucide/svelte/icons/download';
   import Play from '@lucide/svelte/icons/play';
+  import MoreHorizontal from '@lucide/svelte/icons/more-horizontal';
   import { invoke } from '@tauri-apps/api/core';
   import { listen, type UnlistenFn } from '@tauri-apps/api/event';
   import { onDestroy, onMount, tick } from 'svelte';
@@ -86,6 +87,10 @@
   let showClearFolderConfirmation = $state(false);
   let showExportModal = $state(false);
   let isSlideshowOpen = $state(false);
+  let showPicksMenu = $state(false);
+  let picksMenuRoot = $state<HTMLElement | null>(null);
+  let picksTriggerBtn = $state<HTMLButtonElement | null>(null);
+  let picksMenuItemBtn = $state<HTMLButtonElement | null>(null);
 
   // Specific folder targeted for quick export (null = use modal's general scope)
   let exportTargetFolder = $state<string | null>(null);
@@ -218,6 +223,27 @@
     selectVisibleGroupPhoto(next);
   }
 
+  function handlePicksMenuKeydown(event: KeyboardEvent) {
+    if (!showPicksMenu) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      showPicksMenu = false;
+      picksTriggerBtn?.focus();
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      picksMenuItemBtn?.focus();
+    }
+  }
+
+  function handlePicksMenuOutsideClick(event: MouseEvent) {
+    if (!showPicksMenu) return;
+    const target = event.target;
+    if (target instanceof Node && !picksMenuRoot?.contains(target)) {
+      showPicksMenu = false;
+    }
+  }
+
   function handleAllFoldersKeydown(event: KeyboardEvent) {
     if (isTextEntry(event.target)) return;
     if (get(shortcutHelpOpen)) return;
@@ -227,6 +253,18 @@
     // Current Folder is rendered by the embedded Gallery, which owns
     // its keyboard handling.
     if ($favouriteScope === 'current') return;
+
+    // All Folders has no embedded Gallery, so S starts the picks slideshow
+    // here. The scope return above keeps this from duplicating Gallery's S.
+    if (
+      shortcutMatches(event, 'start-slideshow') &&
+      activeFavouritesList.length > 0
+    ) {
+      event.preventDefault();
+      showPicksMenu = false;
+      isSlideshowOpen = true;
+      return;
+    }
 
     const entries = visibleGroupPhotos;
     if (entries.length === 0) return;
@@ -439,7 +477,11 @@
 
 <KeyboardShortcuts actions={keyboardActions} />
 
-<svelte:window onkeydown={handleAllFoldersKeydown} />
+<svelte:window
+  onkeydown={handleAllFoldersKeydown}
+  onkeydowncapture={handlePicksMenuKeydown}
+  onclickcapture={handlePicksMenuOutsideClick}
+/>
 
 <div class="flex h-full flex-col overflow-hidden bg-background">
   {#if $favorites.size === 0 && !$isLoadingFavourites}
@@ -543,16 +585,42 @@
         {/if}
 
         {#if activeFavouritesList.length > 0}
-          <Button
-            variant="outline"
-            size="sm"
-            onclick={() => (isSlideshowOpen = true)}
-            class="h-7 gap-1.5 text-xs font-medium transition-colors hover:border-primary/50 hover:text-primary"
-            title={t('picks.startSlideshowOfPicksTitle')}
-          >
-            <Play size={13} class="fill-current text-primary" />
-            <span>{t('picks.slideshow')}</span>
-          </Button>
+          <div class="relative shrink-0" bind:this={picksMenuRoot}>
+            <Button
+              variant="outline"
+              size="icon"
+              bind:ref={picksTriggerBtn}
+              class="h-7 w-7"
+              aria-label={t('picks.moreActions')}
+              aria-haspopup="menu"
+              aria-expanded={showPicksMenu}
+              onclick={() => (showPicksMenu = !showPicksMenu)}
+            >
+              <MoreHorizontal size={16} />
+            </Button>
+
+            {#if showPicksMenu}
+              <div
+                role="menu"
+                class="absolute right-0 top-full z-30 mt-1.5 min-w-44 rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  bind:this={picksMenuItemBtn}
+                  class="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs font-medium transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  title={t('picks.startSlideshowOfPicksTitle')}
+                  onclick={() => {
+                    showPicksMenu = false;
+                    isSlideshowOpen = true;
+                  }}
+                >
+                  <Play size={13} class="fill-current text-primary" />
+                  {t('picks.slideshow')}
+                </button>
+              </div>
+            {/if}
+          </div>
         {/if}
 
         <Button
