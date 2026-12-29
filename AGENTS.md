@@ -28,11 +28,31 @@ This document provides context, technical details, and guidelines for AI assista
 
 - **Development**: `npm run dev` (starts Vite) or `npm run tauri dev` (starts Tauri dev environment).
 - **Build**: `npm run build` (builds the frontend and Rust binary).
+- **Testing**: `cd src-tauri && cargo test --workspace` (Rust unit/integration tests).
+- **UI Review Screenshots**: `./e2e/ui-review.sh` deterministically captures light/dark UI screenshots and a manifest to `e2e/out/ui-review/`; it is read-only and uses an isolated XDG profile.
 - **Linting & Formatting**: 
     - `npm run lint`: Checks formatting.
     - `npm run lint:fix`: Fixes formatting for both TS/Svelte and Rust.
     - `npm run format:rs`: Formats Rust code.
     - `npm run format:ts`: Formats TS and Svelte code.
+
+## Prefer Deterministic Approaches
+
+- Prefer deterministic, reproducible, reusable scripts and existing harnesses (e.g. `e2e/`, unit/integration tests, CLI tools, lockfiles) over ad-hoc manual or LLM-driven interactive steps whenever possible.
+- This reduces token usage, avoids flakiness, and keeps workflows repeatable: run the same command again and inspect its artifacts (manifests, logs, screenshots, test output) instead of re-deriving steps interactively.
+- Fall back to manual/interactive exploration only when no existing harness covers the case, and turn any reusable procedure you establish into a script or test.
+
+## Progress Updates
+
+- Whenever starting a new piece of work or distinct phase, give the user a brief 1–2 line update describing what is starting and why, so they stay aware of what is happening.
+
+## Local Product Spec Tracker (`product-spec/`)
+
+A local-only product specification lives in `product-spec/` as its own standalone git repository and is excluded from this repository via `.git/info/exclude`.
+
+- **Do NOT commit or force-add `product-spec/` to the main repository.**
+- Consult `product-spec/` (especially `06-product-requirements.md`, `08-technical-assessment.md`, `09-product-roadmap.md`, and `10-open-questions.md`) when planning features or prioritizing work against `main`.
+- Track spec updates locally using `git -C product-spec status`, `diff`, `log`, and `commit` (see the `product-spec-tracker` skill in `.agents/skills/product-spec-tracker/SKILL.md`).
 
 ## Guidelines for AI Contributions
 
@@ -42,7 +62,7 @@ This document provides context, technical details, and guidelines for AI assista
 
 ### Tauri 2
 - Use the Tauri 2 API for filesystem access, dialogs, and window management.
-- Backend logic should be implemented in Rust within `src-tauri/src/main.rs` (or modularized) and exposed via `#[tauri::command]`.
+- Backend logic should be implemented in the Rust workspace crates (`src-tauri/gallery-core`, `src-tauri/services`, `src-tauri/infra`) and exposed via `#[tauri::command]` in `src-tauri/src/tauri_api/commands.rs`.
 
 ### Styling
 - Use Tailwind CSS classes for styling.

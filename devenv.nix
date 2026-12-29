@@ -13,6 +13,58 @@ let
     sqlite
   ];
 
+  # mbx (mr-boxington) provides a shared Cargo build cache. Use the
+  # prebuilt release binary instead of building from source via the flake,
+  # since there is no public binary cache for it. On update, bump version
+  # and hashes from:
+  # https://github.com/jdx/mr-boxington/releases/download/v${mbxVersion}/SHA256SUMS
+  mbxVersion = "2.6.0";
+  mbxRelease =
+    if pkgs.stdenv.hostPlatform.isLinux && pkgs.stdenv.hostPlatform.isx86_64 then
+      {
+        target = "x86_64-unknown-linux-gnu";
+        hash = "sha256-M2utKU8/uvHio5RTliKlbNIGdOFQSPMihxKb3aYgYwU=";
+      }
+    else if pkgs.stdenv.hostPlatform.isLinux && pkgs.stdenv.hostPlatform.isAarch64 then
+      {
+        target = "aarch64-unknown-linux-gnu";
+        hash = "sha256-/OYord1glFGKTflUEi5wIbAS1YboBnE1qOtbLteRKrI=";
+      }
+    else
+      throw "mbx prebuilt binary is not configured for ${pkgs.stdenv.hostPlatform.system}";
+
+  mbx = pkgs.stdenvNoCC.mkDerivation {
+    pname = "mbx";
+    version = mbxVersion;
+
+    src = pkgs.fetchurl {
+      url = "https://github.com/jdx/mr-boxington/releases/download/v${mbxVersion}/mbx-${mbxRelease.target}.tar.gz";
+      hash = mbxRelease.hash;
+    };
+
+    nativeBuildInputs = [ pkgs.makeWrapper ];
+    sourceRoot = ".";
+    dontBuild = true;
+
+    installPhase = ''
+      runHook preInstall
+      install -Dm755 mbx $out/bin/mbx
+      install -Dm644 LICENSE $out/share/doc/mbx/LICENSE
+      install -Dm644 NOTICE $out/share/doc/mbx/NOTICE
+      makeWrapper "$out/bin/mbx" "$out/libexec/mbx/cargo" \
+        --set MBX_CARGO_SHIM_MODE 1 \
+        --set MBX_CARGO_SHIM_PATH "$out/libexec/mbx/cargo"
+      runHook postInstall
+    '';
+
+    meta = {
+      description = "A build cache for Rust projects";
+      homepage = "https://github.com/jdx/mr-boxington";
+      license = pkgs.lib.licenses.mit;
+      mainProgram = "mbx";
+    };
+  };
+
   # tauri-driver is the WebDriver intermediary required by e2e/run.sh. It is
   # not packaged in nixpkgs, so build it from the crates.io 2.2.0 tarball.
   # The crate ships a Cargo.lock (and declares rust-version 1.92, satisfied
@@ -63,6 +115,51 @@ let
     done
     exec "${tauriDriverRaw}/bin/tauri-driver" "$@"
   '';
+
+  # Google Stitch CLI is pure JS with a single runtime dependency (zod) and
+  # is not packaged in nixpkgs, so package it directly from the npm tarballs.
+  # It provides both the `stitch` and `stitch-mcp` binaries. On update, bump
+  # the versions and hashes from npm.
+  stitchVersion = "0.14.2";
+  zodVersion = "4.6.7";
+
+  stitchZod = pkgs.fetchurl {
+    url = "https://registry.npmjs.org/zod/-/zod-${zodVersion}.tgz";
+    hash = "sha256-hO/RVb7ZMnAobnk/yVG+JwtTbL1bDusRHw+jlnIB1pg=";
+  };
+
+  stitchCli = pkgs.stdenvNoCC.mkDerivation {
+    pname = "stitch-cli";
+    version = stitchVersion;
+
+    src = pkgs.fetchurl {
+      url = "https://registry.npmjs.org/@google/stitch/-/stitch-${stitchVersion}.tgz";
+      hash = "sha256-yvrKxYj4xnqeRj7ExMf2mpjs1Lkvdct4VWiu24NZa1E=";
+    };
+
+    nativeBuildInputs = [ pkgs.makeWrapper ];
+    dontUnpack = true;
+    dontBuild = true;
+
+    installPhase = ''
+      runHook preInstall
+      mkdir -p "$out/lib/node_modules/@google/stitch/node_modules/zod" "$out/bin"
+      tar -xzf "$src" --strip-components=1 -C "$out/lib/node_modules/@google/stitch"
+      tar -xzf "${stitchZod}" --strip-components=1 -C "$out/lib/node_modules/@google/stitch/node_modules/zod"
+      makeWrapper "${pkgs.nodejs_24}/bin/node" "$out/bin/stitch" \
+        --add-flags "$out/lib/node_modules/@google/stitch/dist/stitch.js"
+      makeWrapper "${pkgs.nodejs_24}/bin/node" "$out/bin/stitch-mcp" \
+        --add-flags "$out/lib/node_modules/@google/stitch/dist/mcp.js"
+      runHook postInstall
+    '';
+
+    meta = {
+      description = "Agent-first CLI and MCP server for Google Stitch";
+      homepage = "https://stitch.withgoogle.com";
+      license = pkgs.lib.licenses.asl20;
+      mainProgram = "stitch";
+    };
+  };
 in
 {
   # Language toolchains
@@ -83,6 +180,10 @@ in
       makeWrapper
     ]
     ++ libraries
+    ++ [
+      mbx
+      stitchCli
+    ]
     # e2e/run.sh prerequisites (Xvfb/openbox session, xdotool/xclip/import
     # helpers, pgrep via procps) and e2e/lib/*.py Python dependencies
     # (matplotlib for chart.py, pyatspi/pygobject3 for choose_dir.py).
@@ -111,6 +212,10 @@ in
   };
 
   enterShell = ''
+    # mbx ships its Cargo shim in libexec/mbx (not bin) so it doesn't shadow
+    # Cargo. Put it first on PATH so plain `cargo`/`cargo tauri` use the cache.
+    export PATH="${mbx}/libexec/mbx:$PATH"
+
     export LD_LIBRARY_PATH="${pkgs.lib.makeLibraryPath libraries}:$LD_LIBRARY_PATH"
     export XDG_DATA_DIRS="${pkgs.gsettings-desktop-schemas}/share/gsettings-schemas/${pkgs.gsettings-desktop-schemas.name}:${pkgs.gtk3}/share/gsettings-schemas/${pkgs.gtk3.name}:$XDG_DATA_DIRS"
     # WebKit's WebProcess aborts with "Could not create default EGL display:
