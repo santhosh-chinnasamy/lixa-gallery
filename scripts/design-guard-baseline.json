@@ -21,24 +21,5 @@
       "count": 1
     }
   ],
-  "copy": [
-    {
-      "file": "src/lib/i18n/en.json",
-      "rule": "banned-vocabulary",
-      "match": "clear current selection",
-      "count": 1
-    },
-    {
-      "file": "src/lib/i18n/en.json",
-      "rule": "banned-vocabulary",
-      "match": "workspace",
-      "count": 1
-    },
-    {
-      "file": "src/routes/+page.svelte",
-      "rule": "banned-vocabulary",
-      "match": "workspace",
-      "count": 1
-    }
-  ]
+  "copy": []
 }
