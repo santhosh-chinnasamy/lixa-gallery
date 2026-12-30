@@ -46,6 +46,11 @@ This document provides context, technical details, and guidelines for AI assista
 
 - Whenever starting a new piece of work or distinct phase, give the user a brief 1–2 line update describing what is starting and why, so they stay aware of what is happening.
 
+## Durable Fixes (No Long-Term Hacks)
+
+- Do **not** ship hacks, hardcoded allowlists, or band-aid patches as long-term fixes.
+- Temporary workarounds or spikes are fine strictly to diagnose, reproduce, or verify a hypothesis — once verified, clean up the workaround and implement a durable, scalable root-cause fix informed by what the workaround proved.
+
 ## Local Product Spec Tracker (`product-spec/`)
 
 A local-only product specification lives in `product-spec/` as its own standalone git repository and is excluded from this repository via `.git/info/exclude`.
