@@ -186,7 +186,7 @@
           {#if canStartSlideshow}
             <button
               type="button"
-              class="flex h-8 w-full items-center gap-2 rounded-md border px-2.5 text-xs font-medium transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c4a574]"
+              class="flex h-8 w-full items-center gap-2 rounded-md border px-2.5 text-xs font-medium transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--wb-accent)]"
               onclick={() => {
                 showViewOptions = false;
                 onStartSlideshow?.();
