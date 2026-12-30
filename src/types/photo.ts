@@ -1,5 +1,13 @@
 export type { CullFlag, PhotoCullState } from '../lib/cull';
 
+export type ColorLabel = 'red' | 'yellow' | 'green' | 'blue' | 'purple';
+
+export interface PhotoMarks {
+  path: string;
+  rating: number;
+  label?: ColorLabel | null;
+}
+
 export interface ExifInfo {
   camera?: string;
   lens?: string;

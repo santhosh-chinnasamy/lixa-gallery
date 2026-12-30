@@ -9,6 +9,8 @@ pub enum GalleryError {
     Db(String),
     #[error("Invalid path: {0}")]
     InvalidPath(String),
+    #[error("Invalid input: {0}")]
+    InvalidInput(String),
     #[error("Image processing error: {0}")]
     Image(String),
     #[error("cancelled")]
@@ -236,6 +238,63 @@ pub struct PhotoCullState {
     pub flag: CullFlag,
 }
 
+/// Colour label for sorting/filtering photos (#91).
+/// Matches Lightroom Classic / XMP conventions (`xmp:Label`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ColorLabel {
+    Red,
+    Yellow,
+    Green,
+    Blue,
+    Purple,
+}
+
+impl ColorLabel {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Red => "red",
+            Self::Yellow => "yellow",
+            Self::Green => "green",
+            Self::Blue => "blue",
+            Self::Purple => "purple",
+        }
+    }
+
+    /// Canonical Title-Case value written to `xmp:Label`.
+    pub fn as_xmp_str(self) -> &'static str {
+        match self {
+            Self::Red => "Red",
+            Self::Yellow => "Yellow",
+            Self::Green => "Green",
+            Self::Blue => "Blue",
+            Self::Purple => "Purple",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "red" => Some(Self::Red),
+            "yellow" => Some(Self::Yellow),
+            "green" => Some(Self::Green),
+            "blue" => Some(Self::Blue),
+            "purple" => Some(Self::Purple),
+            _ => None,
+        }
+    }
+}
+
+/// Star rating (0..=5) and optional colour label for a single photo.
+/// Stored separately from [`CullFlag`] so marks survive unflagging.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhotoMarks {
+    pub path: String,
+    #[serde(default)]
+    pub rating: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<ColorLabel>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FavouriteFolderGroup {
     pub folder_path: String,
@@ -426,5 +485,74 @@ mod tests {
         // A star rating must not become a pick.
         assert_eq!(CullFlag::from_xmp_pick(5), CullFlag::Unflagged);
         assert_eq!(CullFlag::parse("nope"), None);
+    }
+
+    #[test]
+    fn color_label_parses_case_insensitively_and_rejects_unknown() {
+        for label in [
+            ColorLabel::Red,
+            ColorLabel::Yellow,
+            ColorLabel::Green,
+            ColorLabel::Blue,
+            ColorLabel::Purple,
+        ] {
+            assert_eq!(ColorLabel::parse(label.as_str()), Some(label));
+            assert_eq!(
+                ColorLabel::parse(&label.as_str().to_uppercase()),
+                Some(label)
+            );
+            assert_eq!(
+                ColorLabel::parse(&format!("  {}  ", label.as_str())),
+                Some(label)
+            );
+        }
+        assert_eq!(ColorLabel::parse("orange"), None);
+        assert_eq!(ColorLabel::parse(""), None);
+    }
+
+    #[test]
+    fn color_label_xmp_values_are_title_case() {
+        assert_eq!(ColorLabel::Red.as_xmp_str(), "Red");
+        assert_eq!(ColorLabel::Yellow.as_xmp_str(), "Yellow");
+        assert_eq!(ColorLabel::Green.as_xmp_str(), "Green");
+        assert_eq!(ColorLabel::Blue.as_xmp_str(), "Blue");
+        assert_eq!(ColorLabel::Purple.as_xmp_str(), "Purple");
+    }
+
+    #[test]
+    fn color_label_serializes_lowercase() {
+        assert_eq!(serde_json::to_string(&ColorLabel::Red).unwrap(), "\"red\"");
+        assert_eq!(
+            serde_json::to_string(&ColorLabel::Purple).unwrap(),
+            "\"purple\""
+        );
+        let parsed: ColorLabel = serde_json::from_str("\"blue\"").unwrap();
+        assert_eq!(parsed, ColorLabel::Blue);
+    }
+
+    #[test]
+    fn photo_marks_defaults_missing_fields_and_omits_none_label() {
+        let marks: PhotoMarks = serde_json::from_str(r#"{"path":"/a.jpg"}"#).unwrap();
+        assert_eq!(marks.path, "/a.jpg");
+        assert_eq!(marks.rating, 0);
+        assert_eq!(marks.label, None);
+
+        let with_label = PhotoMarks {
+            path: "/a.jpg".to_string(),
+            rating: 4,
+            label: Some(ColorLabel::Green),
+        };
+        let json = serde_json::to_string(&with_label).unwrap();
+        assert!(json.contains("\"label\":\"green\""));
+        let back: PhotoMarks = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, with_label);
+
+        let no_label = PhotoMarks {
+            path: "/a.jpg".to_string(),
+            rating: 0,
+            label: None,
+        };
+        let json = serde_json::to_string(&no_label).unwrap();
+        assert!(!json.contains("label"));
     }
 }

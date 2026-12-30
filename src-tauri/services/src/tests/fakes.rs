@@ -4,12 +4,12 @@ use gallery_core::events::EventHub;
 use gallery_core::fs::FileSystem;
 use gallery_core::image::ImageProcessor;
 use gallery_core::models::{
-    CullFlag, Favourite, FileMetadata, FolderStats, GalleryError, PhotoCullState, PhotoMetadata,
-    Result,
+    ColorLabel, CullFlag, Favourite, FileMetadata, FolderStats, GalleryError, PhotoCullState,
+    PhotoMarks, PhotoMetadata, Result,
 };
 use gallery_core::repos::{
     CachedPhotoRecord, CullFlagRepository, FavouriteRepository, FolderStatsRepository,
-    PhotoRepository,
+    PhotoMarksRepository, PhotoRepository,
 };
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -397,6 +397,120 @@ impl CullFlagRepository for FakeFavouriteRepository {
             .filter(|state| state.path.starts_with(prefix))
             .cloned()
             .collect())
+    }
+}
+
+pub struct FakePhotoMarksRepository {
+    pub marks: Mutex<Vec<PhotoMarks>>,
+}
+
+impl FakePhotoMarksRepository {
+    pub fn new() -> Self {
+        Self {
+            marks: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn validate_rating(rating: u8) -> Result<()> {
+        if rating > 5 {
+            return Err(GalleryError::InvalidInput(format!(
+                "rating must be 0..=5, got {rating}"
+            )));
+        }
+        Ok(())
+    }
+
+    fn write_marks(&self, path: &str, update: impl FnOnce(&mut PhotoMarks)) {
+        let mut marks = self.marks.lock().unwrap();
+        let index = marks.iter().position(|m| m.path == path);
+        let mut entry = match index {
+            Some(i) => marks.remove(i),
+            None => PhotoMarks {
+                path: path.to_string(),
+                rating: 0,
+                label: None,
+            },
+        };
+        update(&mut entry);
+        // Sparse row: drop the entry when both marks are cleared.
+        if entry.rating > 0 || entry.label.is_some() {
+            marks.push(entry);
+        }
+    }
+
+    fn prefix_matches(path: &str, prefix: &str) -> bool {
+        if prefix.is_empty() {
+            return true;
+        }
+        if prefix.ends_with('/') || prefix.ends_with('\\') {
+            return path.starts_with(prefix);
+        }
+        let sep = if prefix.contains('\\') && !prefix.contains('/') {
+            '\\'
+        } else {
+            '/'
+        };
+        path == prefix || path.starts_with(&format!("{prefix}{sep}"))
+    }
+}
+
+impl Default for FakePhotoMarksRepository {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[async_trait]
+impl PhotoMarksRepository for FakePhotoMarksRepository {
+    async fn set_rating(&self, path: &str, rating: u8) -> Result<()> {
+        if path.is_empty() {
+            return Err(GalleryError::InvalidPath("empty path".to_string()));
+        }
+        Self::validate_rating(rating)?;
+        self.write_marks(path, |marks| marks.rating = rating);
+        Ok(())
+    }
+
+    async fn set_label(&self, path: &str, label: Option<ColorLabel>) -> Result<()> {
+        if path.is_empty() {
+            return Err(GalleryError::InvalidPath("empty path".to_string()));
+        }
+        self.write_marks(path, |marks| marks.label = label);
+        Ok(())
+    }
+
+    async fn get_marks(&self, path: &str) -> Result<PhotoMarks> {
+        Ok(self
+            .marks
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|m| m.path == path)
+            .cloned()
+            .unwrap_or_else(|| PhotoMarks {
+                path: path.to_string(),
+                rating: 0,
+                label: None,
+            }))
+    }
+
+    async fn list_marks(&self) -> Result<Vec<PhotoMarks>> {
+        let mut marks = self.marks.lock().unwrap().clone();
+        marks.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(marks)
+    }
+
+    async fn list_marks_by_prefix(&self, prefix: &str) -> Result<Vec<PhotoMarks>> {
+        let mut marks: Vec<PhotoMarks> = self
+            .marks
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|m| Self::prefix_matches(&m.path, prefix))
+            .cloned()
+            .collect();
+        marks.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(marks)
     }
 }
 

@@ -1,12 +1,12 @@
 use async_trait::async_trait;
 use gallery_core::formats::is_raw_path;
 use gallery_core::models::{
-    CullFlag, ExifInfo, Favourite, FileMetadata, FolderStats, PhotoCullState, PhotoMetadata,
-    Result, Workspace,
+    ColorLabel, CullFlag, ExifInfo, Favourite, FileMetadata, FolderStats, PhotoCullState,
+    PhotoMarks, PhotoMetadata, Result, Workspace,
 };
 use gallery_core::repos::{
     CachedPhotoRecord, CullFlagRepository, FavouriteRepository, FolderStatsRepository,
-    PhotoRepository, WorkspaceRepository,
+    PhotoMarksRepository, PhotoRepository, WorkspaceRepository,
 };
 use sqlx::{
     sqlite::{SqliteConnectOptions, SqliteJournalMode, SqliteSynchronous},
@@ -481,6 +481,187 @@ impl SqliteFavouriteRepository {
                 })
             })
             .collect()
+    }
+}
+
+fn validate_path_non_empty(path: &str) -> Result<()> {
+    if path.is_empty() {
+        return Err(gallery_core::models::GalleryError::InvalidPath(
+            "empty path".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_rating(rating: u8) -> Result<()> {
+    if rating > 5 {
+        return Err(gallery_core::models::GalleryError::InvalidInput(format!(
+            "rating must be 0..=5, got {rating}"
+        )));
+    }
+    Ok(())
+}
+
+fn read_label(value: Option<String>) -> Result<Option<ColorLabel>> {
+    match value {
+        None => Ok(None),
+        Some(text) => ColorLabel::parse(&text).map(Some).ok_or_else(|| {
+            gallery_core::models::GalleryError::Db(format!("unknown colour label '{text}'"))
+        }),
+    }
+}
+
+pub struct SqlitePhotoMarksRepository {
+    pool: SqlitePool,
+}
+
+impl SqlitePhotoMarksRepository {
+    pub fn new(pool: SqlitePool) -> Self {
+        Self { pool }
+    }
+}
+
+fn read_marks_row(row: &sqlx::sqlite::SqliteRow) -> Result<PhotoMarks> {
+    let path: String = row.get("path");
+    let rating: i64 = row.get("rating");
+    let label = read_label(row.get("label"))?;
+    Ok(PhotoMarks {
+        path,
+        rating: rating.clamp(0, 5) as u8,
+        label,
+    })
+}
+
+#[async_trait]
+impl PhotoMarksRepository for SqlitePhotoMarksRepository {
+    async fn set_rating(&self, path: &str, rating: u8) -> Result<()> {
+        validate_path_non_empty(path)?;
+        validate_rating(rating)?;
+
+        let mut tx = self.pool.begin().await.map_err(db_err)?;
+        if rating == 0 {
+            let existing = sqlx::query("SELECT label FROM photo_marks WHERE path = ?1")
+                .bind(path)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(db_err)?;
+            let has_label = existing
+                .map(|row| row.get::<Option<String>, _>("label").is_some())
+                .unwrap_or(false);
+            if has_label {
+                sqlx::query("UPDATE photo_marks SET rating = 0, updated_at = ?1 WHERE path = ?2")
+                    .bind(unix_now())
+                    .bind(path)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(db_err)?;
+            } else {
+                sqlx::query("DELETE FROM photo_marks WHERE path = ?1")
+                    .bind(path)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(db_err)?;
+            }
+        } else {
+            sqlx::query(
+                "INSERT INTO photo_marks (path, rating, label, updated_at) VALUES (?1, ?2, NULL, ?3)
+                 ON CONFLICT(path) DO UPDATE SET
+                    rating = excluded.rating,
+                    updated_at = excluded.updated_at",
+            )
+            .bind(path)
+            .bind(rating as i64)
+            .bind(unix_now())
+            .execute(&mut *tx)
+            .await
+            .map_err(db_err)?;
+        }
+        tx.commit().await.map_err(db_err)?;
+        Ok(())
+    }
+
+    async fn set_label(&self, path: &str, label: Option<ColorLabel>) -> Result<()> {
+        validate_path_non_empty(path)?;
+
+        let mut tx = self.pool.begin().await.map_err(db_err)?;
+        match label {
+            None => {
+                let existing = sqlx::query("SELECT rating FROM photo_marks WHERE path = ?1")
+                    .bind(path)
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .map_err(db_err)?;
+                let has_rating = existing
+                    .map(|row| row.get::<i64, _>("rating") > 0)
+                    .unwrap_or(false);
+                if has_rating {
+                    sqlx::query(
+                        "UPDATE photo_marks SET label = NULL, updated_at = ?1 WHERE path = ?2",
+                    )
+                    .bind(unix_now())
+                    .bind(path)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(db_err)?;
+                } else {
+                    sqlx::query("DELETE FROM photo_marks WHERE path = ?1")
+                        .bind(path)
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(db_err)?;
+                }
+            }
+            Some(label) => {
+                sqlx::query(
+                    "INSERT INTO photo_marks (path, rating, label, updated_at) VALUES (?1, 0, ?2, ?3)
+                     ON CONFLICT(path) DO UPDATE SET
+                        label = excluded.label,
+                        updated_at = excluded.updated_at",
+                )
+                .bind(path)
+                .bind(label.as_str())
+                .bind(unix_now())
+                .execute(&mut *tx)
+                .await
+                .map_err(db_err)?;
+            }
+        }
+        tx.commit().await.map_err(db_err)?;
+        Ok(())
+    }
+
+    async fn get_marks(&self, path: &str) -> Result<PhotoMarks> {
+        let row = sqlx::query("SELECT path, rating, label FROM photo_marks WHERE path = ?1")
+            .bind(path)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(db_err)?;
+        match row {
+            Some(row) => read_marks_row(&row),
+            None => Ok(PhotoMarks {
+                path: path.to_string(),
+                rating: 0,
+                label: None,
+            }),
+        }
+    }
+
+    async fn list_marks(&self) -> Result<Vec<PhotoMarks>> {
+        let rows = sqlx::query("SELECT path, rating, label FROM photo_marks ORDER BY path")
+            .fetch_all(&self.pool)
+            .await
+            .map_err(db_err)?;
+        rows.iter().map(read_marks_row).collect()
+    }
+
+    async fn list_marks_by_prefix(&self, prefix: &str) -> Result<Vec<PhotoMarks>> {
+        let filter = FolderPrefixFilter::for_path(prefix);
+        let mut qb: QueryBuilder<Sqlite> =
+            QueryBuilder::new("SELECT path, rating, label FROM photo_marks WHERE ");
+        filter.apply(&mut qb);
+        qb.push(" ORDER BY path");
+        let rows = qb.build().fetch_all(&self.pool).await.map_err(db_err)?;
+        rows.iter().map(read_marks_row).collect()
     }
 }
 
@@ -1356,5 +1537,148 @@ mod tests {
             .await
             .unwrap()
             .is_empty());
+    }
+
+    async fn photo_marks_row_count(pool: &SqlitePool) -> i64 {
+        let row = sqlx::query("SELECT COUNT(*) AS count FROM photo_marks")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        row.get::<i64, _>("count")
+    }
+
+    #[tokio::test]
+    async fn test_photo_marks_preserve_each_other_and_delete_sparse_rows() {
+        let pool = setup_test_db().await;
+        let marks = SqlitePhotoMarksRepository::new(pool.clone());
+        let path = "/shoots/day1/a.jpg";
+
+        let empty = marks.get_marks(path).await.unwrap();
+        assert_eq!(
+            empty,
+            PhotoMarks {
+                path: path.to_string(),
+                rating: 0,
+                label: None,
+            }
+        );
+
+        marks.set_rating(path, 4).await.unwrap();
+        marks.set_label(path, Some(ColorLabel::Red)).await.unwrap();
+        let both = marks.get_marks(path).await.unwrap();
+        assert_eq!(both.rating, 4);
+        assert_eq!(both.label, Some(ColorLabel::Red));
+
+        // Changing one mark preserves the other.
+        marks.set_label(path, Some(ColorLabel::Blue)).await.unwrap();
+        let marked = marks.get_marks(path).await.unwrap();
+        assert_eq!(marked.rating, 4);
+        assert_eq!(marked.label, Some(ColorLabel::Blue));
+        marks.set_rating(path, 2).await.unwrap();
+        let marked = marks.get_marks(path).await.unwrap();
+        assert_eq!(marked.rating, 2);
+        assert_eq!(marked.label, Some(ColorLabel::Blue));
+
+        // Clearing the rating keeps the label row.
+        marks.set_rating(path, 0).await.unwrap();
+        let label_only = marks.get_marks(path).await.unwrap();
+        assert_eq!(label_only.rating, 0);
+        assert_eq!(label_only.label, Some(ColorLabel::Blue));
+        assert_eq!(photo_marks_row_count(&pool).await, 1);
+
+        // Clearing the label now deletes the sparse row entirely.
+        marks.set_label(path, None).await.unwrap();
+        let cleared = marks.get_marks(path).await.unwrap();
+        assert_eq!(cleared.rating, 0);
+        assert_eq!(cleared.label, None);
+        assert_eq!(photo_marks_row_count(&pool).await, 0);
+
+        // Clearing the label first keeps the rating row, then clearing the rating deletes it.
+        marks.set_rating(path, 3).await.unwrap();
+        marks
+            .set_label(path, Some(ColorLabel::Green))
+            .await
+            .unwrap();
+        marks.set_label(path, None).await.unwrap();
+        assert_eq!(marks.get_marks(path).await.unwrap().rating, 3);
+        assert_eq!(photo_marks_row_count(&pool).await, 1);
+        marks.set_rating(path, 0).await.unwrap();
+        assert_eq!(photo_marks_row_count(&pool).await, 0);
+    }
+
+    #[tokio::test]
+    async fn test_photo_marks_validate_rating_and_path() {
+        let pool = setup_test_db().await;
+        let marks = SqlitePhotoMarksRepository::new(pool);
+
+        assert!(matches!(
+            marks.set_rating("/a.jpg", 6).await,
+            Err(gallery_core::models::GalleryError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            marks.set_rating("", 1).await,
+            Err(gallery_core::models::GalleryError::InvalidPath(_))
+        ));
+        assert!(matches!(
+            marks.set_label("", Some(ColorLabel::Red)).await,
+            Err(gallery_core::models::GalleryError::InvalidPath(_))
+        ));
+
+        marks.set_rating("/a.jpg", 5).await.unwrap();
+        assert_eq!(marks.get_marks("/a.jpg").await.unwrap().rating, 5);
+    }
+
+    #[tokio::test]
+    async fn test_unflag_leaves_photo_marks_untouched() {
+        let pool = setup_test_db().await;
+        let favourites = SqliteFavouriteRepository::new(pool.clone());
+        let marks = SqlitePhotoMarksRepository::new(pool);
+        let path = "/shoots/day1/a.jpg";
+
+        favourites.set_flag(path, CullFlag::Picked).await.unwrap();
+        marks.set_rating(path, 5).await.unwrap();
+        marks
+            .set_label(path, Some(ColorLabel::Purple))
+            .await
+            .unwrap();
+
+        favourites
+            .set_flag(path, CullFlag::Unflagged)
+            .await
+            .unwrap();
+
+        let after = marks.get_marks(path).await.unwrap();
+        assert_eq!(after.rating, 5);
+        assert_eq!(after.label, Some(ColorLabel::Purple));
+    }
+
+    #[tokio::test]
+    async fn test_photo_marks_list_by_prefix_respects_folder_boundaries() {
+        let pool = setup_test_db().await;
+        let marks = SqlitePhotoMarksRepository::new(pool);
+
+        marks.set_rating("/shoots/day1/a.jpg", 1).await.unwrap();
+        marks
+            .set_label("/shoots/day1/sub/b.jpg", Some(ColorLabel::Yellow))
+            .await
+            .unwrap();
+        marks.set_rating("/shoots/day10/c.jpg", 3).await.unwrap();
+
+        let all = marks.list_marks().await.unwrap();
+        assert_eq!(all.len(), 3);
+        assert_eq!(
+            all.iter().map(|m| m.path.as_str()).collect::<Vec<_>>(),
+            vec![
+                "/shoots/day1/a.jpg",
+                "/shoots/day1/sub/b.jpg",
+                "/shoots/day10/c.jpg"
+            ]
+        );
+
+        let day1 = marks.list_marks_by_prefix("/shoots/day1").await.unwrap();
+        assert_eq!(
+            day1.iter().map(|m| m.path.as_str()).collect::<Vec<_>>(),
+            vec!["/shoots/day1/a.jpg", "/shoots/day1/sub/b.jpg"]
+        );
     }
 }
