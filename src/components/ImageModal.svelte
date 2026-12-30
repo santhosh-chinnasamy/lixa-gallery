@@ -862,7 +862,7 @@
 {#if selectedImage}
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <div
-    class="fixed inset-0 z-50 flex items-center justify-center bg-[#0e0e0e] p-0"
+    class="dark fixed inset-0 z-50 flex items-center justify-center bg-[var(--lx-bg-well)] p-0"
     role="dialog"
     aria-modal="true"
     aria-label={t('viewer.imagePreview')}
@@ -876,7 +876,7 @@
     <!-- Close button: distinct from cull actions, only closes the viewer -->
     <button
       type="button"
-      class={`absolute right-3 top-3 z-20 inline-flex h-8 w-8 items-center justify-center rounded-md border border-[#2e2e2e] bg-[#1c1c1c]/95 text-[#ededed] transition-opacity duration-300 hover:bg-[#2e2e2e] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c4a574] ${
+      class={`absolute right-3 top-3 z-20 inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-card/95 text-[var(--lx-fg)] transition-opacity duration-300 hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--lx-accent)] ${
         showUI ? 'opacity-100' : 'pointer-events-none opacity-0'
       }`}
       onclick={onClose}
@@ -908,7 +908,7 @@
         {#if viewerSrc && !imageLoaded && !imageError}
           <div class="absolute inset-0 flex items-center justify-center">
             <div
-              class="h-12 w-12 animate-spin rounded-full border-2 border-[#2e2e2e] border-b-[#ededed]"
+              class="h-12 w-12 animate-spin rounded-full border-2 border-border border-b-[var(--lx-fg)]"
             ></div>
           </div>
         {/if}
@@ -917,14 +917,14 @@
         {#if !viewerSrc || imageError}
           <div class="absolute inset-0 flex items-center justify-center">
             <div
-              class="rounded-md border border-[#2e2e2e] bg-[#1c1c1c] px-6 py-4 text-center text-[#ededed]"
+              class="rounded-md border border-border bg-[var(--lx-bg-chrome)] px-6 py-4 text-center text-[var(--lx-fg)]"
             >
               <div class="mb-2 text-lg">
                 {viewerSrc
                   ? 'Failed to load image'
                   : UNSUPPORTED_FORMAT_MESSAGE}
               </div>
-              <div class="text-sm text-[#9a9a9a]">{fileName}</div>
+              <div class="text-sm text-[var(--lx-fg-muted)]">{fileName}</div>
             </div>
           </div>
         {/if}
@@ -970,14 +970,14 @@
         <!-- Persistent cull status badge (visible even when the HUD hides) -->
         {#if cullFlag === 'picked'}
           <div
-            class="pointer-events-none absolute left-3 top-3 z-20 flex items-center gap-1.5 rounded-md border border-[#2e2e2e] bg-[#1c1c1c]/95 px-2.5 py-1 text-xs font-medium text-[#d45959]"
+            class="pointer-events-none absolute left-3 top-3 z-20 flex items-center gap-1.5 rounded-md border border-[var(--lx-pick)] bg-[var(--lx-pick)] px-2.5 py-1 text-xs font-medium text-[var(--lx-pick-fg)]"
           >
-            <Flag size={13} class="fill-[#d45959]" />
+            <Flag size={13} class="fill-current" />
             Picked
           </div>
         {:else if cullFlag === 'rejected'}
           <div
-            class="pointer-events-none absolute left-3 top-3 z-20 flex items-center gap-1.5 rounded-md border border-[#2e2e2e] bg-[#1c1c1c]/95 px-2.5 py-1 text-xs font-medium text-[#9a9a9a]"
+            class="pointer-events-none absolute left-3 top-3 z-20 flex items-center gap-1.5 rounded-md border border-border bg-card/95 px-2.5 py-1 text-xs font-medium text-[var(--lx-fg-muted)]"
           >
             <X size={13} />
             Rejected
@@ -992,11 +992,14 @@
             out:fade={{ duration: 180 }}
           >
             <div
-              class="flex items-center gap-2 rounded-md border border-[#2e2e2e] bg-[#1c1c1c]/95 px-4 py-2 text-sm font-medium text-[#ededed]"
+              class="flex items-center gap-2 rounded-md border border-border bg-card/95 px-4 py-2 text-sm font-medium text-[var(--lx-fg)]"
             >
               {#if markFeedback.kind === 'pick'}
-                <Flag size={16} class="fill-[#d45959] text-[#d45959]" />
-                <span class="text-[#d45959]">{markFeedback.label}</span>
+                <Flag
+                  size={16}
+                  class="fill-[var(--lx-pick)] text-[var(--lx-pick)]"
+                />
+                <span class="text-[var(--lx-pick)]">{markFeedback.label}</span>
               {:else if markFeedback.kind === 'reject'}
                 <X size={16} />
                 <span>{markFeedback.label}</span>
@@ -1009,12 +1012,12 @@
 
         <!-- Info Panel Overlay -->
         <div
-          class={`absolute bottom-0 right-0 top-0 z-30 w-72 transform overflow-y-auto border-l border-[#2e2e2e] bg-[#1c1c1c] p-6 text-sm text-[#ededed] transition-transform duration-300 ease-in-out ${
+          class={`absolute bottom-0 right-0 top-0 z-30 w-72 transform overflow-y-auto border-l border-border bg-[var(--lx-bg-chrome)] p-6 text-sm text-[var(--lx-fg)] transition-transform duration-300 ease-in-out ${
             showInfo ? 'translate-x-0' : 'translate-x-full'
           }`}
         >
           <div
-            class="mb-4 flex items-center justify-between border-b border-[#2e2e2e] pb-2"
+            class="mb-4 flex items-center justify-between border-b border-border pb-2"
           >
             <h3 class="flex items-center gap-2 text-lg font-semibold">
               <Info size={18} /> Info
@@ -1022,7 +1025,7 @@
             <Button
               variant="ghost"
               size="icon"
-              class="h-8 w-8 text-[#9a9a9a] hover:text-[#ededed] focus-visible:ring-1 focus-visible:ring-[#c4a574]"
+              class="h-8 w-8 text-[var(--lx-fg-muted)] hover:text-[var(--lx-fg)] focus-visible:ring-1 focus-visible:ring-[var(--lx-accent)]"
               aria-label={t('viewer.closeInfoPanel')}
               onclick={toggleInfo}
             >
@@ -1033,7 +1036,7 @@
           <div class="space-y-4">
             <div>
               <p
-                class="text-xs font-medium uppercase tracking-wider text-[#9a9a9a]"
+                class="text-xs font-medium uppercase tracking-wider text-[var(--lx-fg-muted)]"
               >
                 File Name
               </p>
@@ -1043,7 +1046,7 @@
             <div class="grid grid-cols-2 gap-4">
               <div>
                 <p
-                  class="text-xs font-medium uppercase tracking-wider text-[#9a9a9a]"
+                  class="text-xs font-medium uppercase tracking-wider text-[var(--lx-fg-muted)]"
                 >
                   Size
                 </p>
@@ -1051,7 +1054,7 @@
               </div>
               <div>
                 <p
-                  class="text-xs font-medium uppercase tracking-wider text-[#9a9a9a]"
+                  class="text-xs font-medium uppercase tracking-wider text-[var(--lx-fg-muted)]"
                 >
                   Format
                 </p>
@@ -1063,7 +1066,7 @@
 
             <div>
               <p
-                class="text-xs font-medium uppercase tracking-wider text-[#9a9a9a]"
+                class="text-xs font-medium uppercase tracking-wider text-[var(--lx-fg-muted)]"
               >
                 Resolution
               </p>
@@ -1081,7 +1084,7 @@
             {#if selectedImage.exif?.camera}
               <div>
                 <p
-                  class="text-xs font-medium uppercase tracking-wider text-[#9a9a9a]"
+                  class="text-xs font-medium uppercase tracking-wider text-[var(--lx-fg-muted)]"
                 >
                   Camera
                 </p>
@@ -1092,7 +1095,7 @@
             {#if selectedImage.exif?.lens}
               <div>
                 <p
-                  class="text-xs font-medium uppercase tracking-wider text-[#9a9a9a]"
+                  class="text-xs font-medium uppercase tracking-wider text-[var(--lx-fg-muted)]"
                 >
                   Lens
                 </p>
@@ -1105,7 +1108,7 @@
                 {#if selectedImage.exif?.focal_length}
                   <div>
                     <p
-                      class="text-xs font-medium uppercase tracking-wider text-[#9a9a9a]"
+                      class="text-xs font-medium uppercase tracking-wider text-[var(--lx-fg-muted)]"
                     >
                       Focal Length
                     </p>
@@ -1115,7 +1118,7 @@
                 {#if selectedImage.exif?.aperture}
                   <div>
                     <p
-                      class="text-xs font-medium uppercase tracking-wider text-[#9a9a9a]"
+                      class="text-xs font-medium uppercase tracking-wider text-[var(--lx-fg-muted)]"
                     >
                       Aperture
                     </p>
@@ -1125,7 +1128,7 @@
                 {#if selectedImage.exif?.shutter}
                   <div>
                     <p
-                      class="text-xs font-medium uppercase tracking-wider text-[#9a9a9a]"
+                      class="text-xs font-medium uppercase tracking-wider text-[var(--lx-fg-muted)]"
                     >
                       Shutter
                     </p>
@@ -1135,7 +1138,7 @@
                 {#if selectedImage.exif?.iso}
                   <div>
                     <p
-                      class="text-xs font-medium uppercase tracking-wider text-[#9a9a9a]"
+                      class="text-xs font-medium uppercase tracking-wider text-[var(--lx-fg-muted)]"
                     >
                       ISO
                     </p>
@@ -1148,7 +1151,7 @@
             {#if selectedImage.exif?.date}
               <div>
                 <p
-                  class="text-xs font-medium uppercase tracking-wider text-[#9a9a9a]"
+                  class="text-xs font-medium uppercase tracking-wider text-[var(--lx-fg-muted)]"
                 >
                   Date Taken
                 </p>
@@ -1159,7 +1162,7 @@
             {#if selectedImage.exif?.orientation}
               <div>
                 <p
-                  class="text-xs font-medium uppercase tracking-wider text-[#9a9a9a]"
+                  class="text-xs font-medium uppercase tracking-wider text-[var(--lx-fg-muted)]"
                 >
                   Orientation
                 </p>
@@ -1169,7 +1172,7 @@
 
             <div>
               <p
-                class="text-xs font-medium uppercase tracking-wider text-[#9a9a9a]"
+                class="text-xs font-medium uppercase tracking-wider text-[var(--lx-fg-muted)]"
               >
                 Date Modified
               </p>
@@ -1222,9 +1225,12 @@
         <div class="flex items-center justify-center gap-2">
           <Filename name={fileName} />
           {#if cullFlag === 'picked'}
-            <span class="mt-2 text-xs font-medium text-[#d45959]">Picked</span>
+            <span class="mt-2 text-xs font-medium text-[var(--lx-pick)]"
+              >Picked</span
+            >
           {:else if cullFlag === 'rejected'}
-            <span class="mt-2 text-xs font-medium text-[#9a9a9a]">Rejected</span
+            <span class="mt-2 text-xs font-medium text-[var(--lx-fg-muted)]"
+              >Rejected</span
             >
           {/if}
         </div>

@@ -73,9 +73,9 @@
   } = $props();
 
   const buttonClass =
-    'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-[#9a9a9a] transition-colors hover:bg-[#2e2e2e] hover:text-[#ededed] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c4a574] disabled:pointer-events-none disabled:opacity-40';
+    'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-[var(--lx-fg-muted)] transition-colors hover:bg-accent hover:text-[var(--lx-fg)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--lx-accent)] disabled:pointer-events-none disabled:opacity-40';
   const activeButtonClass =
-    'bg-[#2e2e2e] text-[#ededed] hover:bg-[#2e2e2e] hover:text-[#ededed]';
+    'bg-accent text-[var(--lx-fg)] hover:bg-accent hover:text-[var(--lx-fg)]';
 
   let overflowOpen = $state(false);
   let menuRoot = $state<HTMLElement | null>(null);
@@ -121,7 +121,7 @@
   }`}
 >
   <div
-    class="flex flex-wrap items-center justify-center gap-3 rounded-md border border-[#2e2e2e] bg-[#1c1c1c]/95 px-2.5 py-1 text-[#ededed]"
+    class="flex flex-wrap items-center justify-center gap-3 rounded-md border border-border bg-card/95 px-2.5 py-1 text-[var(--lx-fg)]"
   >
     <!-- Left cluster: navigation -->
     <div class="flex items-center gap-1">
@@ -137,7 +137,7 @@
       </button>
 
       <div
-        class="select-none px-1 text-xs font-medium tabular-nums text-[#9a9a9a]"
+        class="select-none px-1 text-xs font-medium tabular-nums text-[var(--lx-fg-muted)]"
       >
         {currentIndex + 1} / {totalPhotos}
       </div>
@@ -154,7 +154,7 @@
       </button>
     </div>
 
-    <div class="h-5 w-px bg-[#2e2e2e]" aria-hidden="true"></div>
+    <div class="h-5 w-px bg-border" aria-hidden="true"></div>
 
     <!-- Center cluster: cull actions first -->
     <div class="flex items-center gap-1">
@@ -164,13 +164,13 @@
         class={cn(
           buttonClass,
           isPicked &&
-            'bg-[#2e2e2e] text-[#d45959] hover:bg-[#2e2e2e] hover:text-[#d45959]',
+            'bg-[var(--lx-pick)] text-[var(--lx-pick-fg)] hover:bg-[var(--lx-pick)] hover:text-[var(--lx-pick-fg)]',
         )}
         aria-label={isPicked ? 'Unflag pick (P)' : 'Pick (P)'}
         aria-pressed={isPicked}
         title={isPicked ? 'Picked (P)' : 'Pick (P)'}
       >
-        <Flag size={16} class={isPicked ? 'fill-[#d45959]' : ''} />
+        <Flag size={16} class={isPicked ? 'fill-current' : ''} />
       </button>
 
       <button
@@ -196,7 +196,7 @@
       </button>
     </div>
 
-    <div class="h-5 w-px bg-[#2e2e2e]" aria-hidden="true"></div>
+    <div class="h-5 w-px bg-border" aria-hidden="true"></div>
 
     <!-- Right cluster: zoom, info, slideshow -->
     <div class="flex items-center gap-1">
@@ -224,7 +224,7 @@
           isOneToOne ? 'Switch to fit' : 'Switch to true 1:1 zoom'
         }`}
         aria-pressed={isOneToOne}
-        class="inline-flex h-7 min-w-[42px] cursor-pointer select-none items-center justify-center rounded-sm px-1.5 text-center text-xs font-medium tabular-nums text-[#ededed] transition-colors hover:bg-[#2e2e2e] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c4a574]"
+        class="inline-flex h-7 min-w-[42px] cursor-pointer select-none items-center justify-center rounded-sm px-1.5 text-center text-xs font-medium tabular-nums text-[var(--lx-fg)] transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--lx-accent)]"
       >
         {zoomDisplayLabel ?? `${Math.round(zoomScale * 100)}%`}
       </button>
@@ -265,7 +265,7 @@
         <button
           type="button"
           onclick={onResetZoom}
-          class="inline-flex h-7 items-center gap-1 rounded-sm px-2 text-xs font-medium text-[#ededed] transition-colors hover:bg-[#2e2e2e] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c4a574]"
+          class="inline-flex h-7 items-center gap-1 rounded-sm px-2 text-xs font-medium text-[var(--lx-fg)] transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--lx-accent)]"
           aria-label="Reset zoom"
           title="Reset zoom"
           in:fade={{ duration: 150 }}

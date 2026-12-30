@@ -639,7 +639,7 @@
 {#if open && photos.length > 0}
   <div
     class={cn(
-      'fixed inset-0 z-50 flex select-none flex-col justify-between overflow-hidden bg-[#0e0e0e]',
+      'dark fixed inset-0 z-50 flex select-none flex-col justify-between overflow-hidden bg-[var(--lx-bg-well)]',
       !showHUD && 'cursor-none',
     )}
     role="dialog"
@@ -652,10 +652,10 @@
   >
     <!-- Top Countdown Progress Line -->
     <div
-      class="absolute left-0 right-0 top-0 z-30 h-1 overflow-hidden bg-[#2e2e2e]"
+      class="absolute left-0 right-0 top-0 z-30 h-1 overflow-hidden bg-border"
     >
       <div
-        class="h-full bg-[#c4a574] transition-none"
+        class="h-full bg-[var(--lx-accent)] transition-none"
         style="width: {progress}%;"
       ></div>
     </div>
@@ -670,7 +670,7 @@
       <div class="flex items-center gap-3">
         <!-- Slide Counter -->
         <span
-          class="rounded-sm border border-[#2e2e2e] bg-[#1c1c1c]/95 px-2.5 py-1 text-xs font-medium tabular-nums text-[#ededed]"
+          class="rounded-sm border border-border bg-card/95 px-2.5 py-1 text-xs font-medium tabular-nums text-[var(--lx-fg)]"
         >
           {displayIndex} / {photos.length}
         </span>
@@ -678,7 +678,7 @@
         <!-- Filename & Details -->
         {#if currentPhoto}
           <div class="hidden max-w-md truncate sm:block">
-            <p class="truncate text-sm font-medium text-[#ededed]">
+            <p class="truncate text-sm font-medium text-[var(--lx-fg)]">
               {currentPhoto.metadata.name}
             </p>
           </div>
@@ -692,8 +692,8 @@
           size="icon"
           onclick={() => (showInfo = !showInfo)}
           class={cn(
-            'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-[#9a9a9a] transition-colors hover:bg-[#2e2e2e] hover:text-[#ededed] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c4a574]',
-            showInfo && 'bg-[#2e2e2e] text-[#ededed] hover:bg-[#2e2e2e]',
+            'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-[var(--lx-fg-muted)] transition-colors hover:bg-accent hover:text-[var(--lx-fg)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--lx-accent)]',
+            showInfo && 'bg-accent text-[var(--lx-fg)] hover:bg-accent',
           )}
           aria-label="Toggle Image Information (I)"
           title="Toggle Image Info (I)"
@@ -706,7 +706,7 @@
           variant="ghost"
           size="icon"
           onclick={toggleFullscreen}
-          class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-[#9a9a9a] transition-colors hover:bg-[#2e2e2e] hover:text-[#ededed] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c4a574]"
+          class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-[var(--lx-fg-muted)] transition-colors hover:bg-accent hover:text-[var(--lx-fg)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--lx-accent)]"
           aria-label="Toggle Fullscreen (F11)"
           title="Toggle Fullscreen (F11)"
         >
@@ -722,7 +722,7 @@
           variant="ghost"
           size="icon"
           onclick={handleClose}
-          class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm border border-[#2e2e2e] bg-[#1c1c1c]/95 text-[#ededed] transition-colors hover:bg-[#2e2e2e] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c4a574]"
+          class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm border border-border bg-card/95 text-[var(--lx-fg)] transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--lx-accent)]"
           aria-label="Close Slideshow (Esc)"
           title="Close Slideshow (Esc)"
         >
@@ -750,14 +750,14 @@
     >
       {#if cullFlag === 'picked'}
         <div
-          class="pointer-events-none absolute left-3 top-3 z-20 flex items-center gap-1.5 rounded-md border border-[#2e2e2e] bg-[#1c1c1c]/95 px-2.5 py-1 text-xs font-medium text-[#d45959]"
+          class="pointer-events-none absolute left-3 top-3 z-20 flex items-center gap-1.5 rounded-md border border-[var(--lx-pick)] bg-[var(--lx-pick)] px-2.5 py-1 text-xs font-medium text-[var(--lx-pick-fg)]"
         >
-          <Flag size={13} class="fill-[#d45959]" />
+          <Flag size={13} class="fill-current" />
           Picked
         </div>
       {:else if cullFlag === 'rejected'}
         <div
-          class="pointer-events-none absolute left-3 top-3 z-20 flex items-center gap-1.5 rounded-md border border-[#2e2e2e] bg-[#1c1c1c]/95 px-2.5 py-1 text-xs font-medium text-[#9a9a9a]"
+          class="pointer-events-none absolute left-3 top-3 z-20 flex items-center gap-1.5 rounded-md border border-border bg-card/95 px-2.5 py-1 text-xs font-medium text-[var(--lx-fg-muted)]"
         >
           <X size={13} />
           Rejected
@@ -771,11 +771,14 @@
           out:fade={{ duration: 180 }}
         >
           <div
-            class="flex items-center gap-2 rounded-md border border-[#2e2e2e] bg-[#1c1c1c]/95 px-4 py-2 text-sm font-medium text-[#ededed]"
+            class="flex items-center gap-2 rounded-md border border-border bg-card/95 px-4 py-2 text-sm font-medium text-[var(--lx-fg)]"
           >
             {#if markFeedback.kind === 'pick'}
-              <Flag size={16} class="fill-[#d45959] text-[#d45959]" />
-              <span class="text-[#d45959]">{markFeedback.label}</span>
+              <Flag
+                size={16}
+                class="fill-[var(--lx-pick)] text-[var(--lx-pick)]"
+              />
+              <span class="text-[var(--lx-pick)]">{markFeedback.label}</span>
             {:else if markFeedback.kind === 'reject'}
               <X size={16} />
               <span>{markFeedback.label}</span>
@@ -790,7 +793,7 @@
       <button
         type="button"
         class={cn(
-          'absolute left-4 top-1/2 z-20 -translate-y-1/2 rounded-md border border-[#2e2e2e] bg-[#1c1c1c]/95 p-2 text-[#9a9a9a] transition-colors hover:text-[#ededed] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c4a574]',
+          'absolute left-4 top-1/2 z-20 -translate-y-1/2 rounded-md border border-border bg-card/95 p-2 text-[var(--lx-fg-muted)] transition-colors hover:text-[var(--lx-fg)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--lx-accent)]',
           showHUD ? 'opacity-100' : 'pointer-events-none opacity-0',
         )}
         onmouseenter={() => pauseTimer()}
@@ -813,7 +816,7 @@
       <button
         type="button"
         class={cn(
-          'absolute right-4 top-1/2 z-20 -translate-y-1/2 rounded-md border border-[#2e2e2e] bg-[#1c1c1c]/95 p-2 text-[#9a9a9a] transition-colors hover:text-[#ededed] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c4a574]',
+          'absolute right-4 top-1/2 z-20 -translate-y-1/2 rounded-md border border-border bg-card/95 p-2 text-[var(--lx-fg-muted)] transition-colors hover:text-[var(--lx-fg)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--lx-accent)]',
           showHUD ? 'opacity-100' : 'pointer-events-none opacity-0',
         )}
         onmouseenter={() => pauseTimer()}
@@ -851,7 +854,7 @@
             />
           {:else}
             <div
-              class="absolute inset-0 z-10 flex items-center justify-center px-8 text-center text-[#ededed]"
+              class="absolute inset-0 z-10 flex items-center justify-center px-8 text-center text-[var(--lx-fg)]"
               in:fade={{ duration: 400 }}
               out:fade={{ duration: 400 }}
             >
@@ -864,44 +867,44 @@
       <!-- Detailed Info Overlay Card -->
       {#if showInfo && currentPhoto}
         <div
-          class="absolute bottom-24 left-6 z-20 max-w-sm rounded-md border border-[#2e2e2e] bg-[#1c1c1c] p-4 text-[#ededed]"
+          class="absolute bottom-24 left-6 z-20 max-w-sm rounded-md border border-border bg-[var(--lx-bg-chrome)] p-4 text-[var(--lx-fg)]"
           in:fade={{ duration: 150 }}
           out:fade={{ duration: 100 }}
         >
           <div
-            class="mb-2 flex items-center justify-between border-b border-[#2e2e2e] pb-2"
+            class="mb-2 flex items-center justify-between border-b border-border pb-2"
           >
             <span
-              class="text-xs font-semibold uppercase tracking-wider text-[#9a9a9a]"
+              class="text-xs font-semibold uppercase tracking-wider text-[var(--lx-fg-muted)]"
             >
               Photo Info
             </span>
-            <span class="text-[11px] capitalize text-[#9a9a9a]">
+            <span class="text-[11px] capitalize text-[var(--lx-fg-muted)]">
               {formatLabel(currentPhoto)}
             </span>
           </div>
           <div class="space-y-1.5 text-xs">
-            <p class="truncate font-medium text-[#ededed]">
+            <p class="truncate font-medium text-[var(--lx-fg)]">
               {currentPhoto.metadata.name}
             </p>
-            <div class="flex justify-between text-[#9a9a9a]">
+            <div class="flex justify-between text-[var(--lx-fg-muted)]">
               <span>Size:</span>
-              <span class="font-mono text-[#ededed]"
+              <span class="font-mono text-[var(--lx-fg)]"
                 >{formatBytes(currentPhoto.metadata.size)}</span
               >
             </div>
             {#if currentPhoto.exif?.camera}
-              <div class="flex justify-between gap-4 text-[#9a9a9a]">
+              <div class="flex justify-between gap-4 text-[var(--lx-fg-muted)]">
                 <span>Camera:</span>
-                <span class="truncate text-[#ededed]"
+                <span class="truncate text-[var(--lx-fg)]"
                   >{currentPhoto.exif.camera}</span
                 >
               </div>
             {/if}
             {#if currentPhoto.exif?.shutter || currentPhoto.exif?.aperture || currentPhoto.exif?.iso}
-              <div class="flex justify-between gap-4 text-[#9a9a9a]">
+              <div class="flex justify-between gap-4 text-[var(--lx-fg-muted)]">
                 <span>Exposure:</span>
-                <span class="truncate text-[#ededed]">
+                <span class="truncate text-[var(--lx-fg)]">
                   {[
                     currentPhoto.exif?.shutter,
                     currentPhoto.exif?.aperture,
@@ -916,21 +919,22 @@
               </div>
             {/if}
             {#if currentPhoto.exif?.date}
-              <div class="flex justify-between gap-4 text-[#9a9a9a]">
+              <div class="flex justify-between gap-4 text-[var(--lx-fg-muted)]">
                 <span>Taken:</span>
-                <span class="text-[#ededed]">{currentPhoto.exif.date}</span>
+                <span class="text-[var(--lx-fg)]">{currentPhoto.exif.date}</span
+                >
               </div>
             {/if}
-            <div class="flex justify-between text-[#9a9a9a]">
+            <div class="flex justify-between text-[var(--lx-fg-muted)]">
               <span>Modified:</span>
-              <span class="text-[#ededed]">
+              <span class="text-[var(--lx-fg)]">
                 {new Intl.DateTimeFormat(undefined, {
                   dateStyle: 'medium',
                   timeStyle: 'short',
                 }).format(new Date(currentPhoto.metadata.modified * 1000))}
               </span>
             </div>
-            <div class="truncate pt-1 text-[11px] text-[#9a9a9a]">
+            <div class="truncate pt-1 text-[11px] text-[var(--lx-fg-muted)]">
               {currentPhoto.path}
             </div>
           </div>
@@ -960,14 +964,14 @@
       aria-label="Slideshow Controls"
     >
       <div
-        class="flex flex-wrap items-center justify-center gap-1.5 rounded-md border border-[#2e2e2e] bg-[#1c1c1c]/95 px-3 py-1.5 text-[#ededed] sm:gap-2"
+        class="flex flex-wrap items-center justify-center gap-1.5 rounded-md border border-border bg-card/95 px-3 py-1.5 text-[var(--lx-fg)] sm:gap-2"
       >
         <!-- Previous Button -->
         <Button
           variant="ghost"
           size="icon"
           onclick={prevSlide}
-          class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-[#9a9a9a] transition-colors hover:bg-[#2e2e2e] hover:text-[#ededed] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c4a574]"
+          class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-[var(--lx-fg-muted)] transition-colors hover:bg-accent hover:text-[var(--lx-fg)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--lx-accent)]"
           aria-label="Previous Slide (Left Arrow)"
           title="Previous Slide (←)"
         >
@@ -979,7 +983,7 @@
           variant="ghost"
           size="icon"
           onclick={togglePlayPause}
-          class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-sm bg-[#2e2e2e] text-[#ededed] transition-colors hover:bg-[#2e2e2e] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c4a574]"
+          class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-sm bg-accent text-[var(--lx-fg)] transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--lx-accent)]"
           aria-label={isPlaying
             ? 'Pause Slideshow (Space)'
             : 'Play Slideshow (Space)'}
@@ -997,18 +1001,18 @@
           variant="ghost"
           size="icon"
           onclick={nextSlide}
-          class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-[#9a9a9a] transition-colors hover:bg-[#2e2e2e] hover:text-[#ededed] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c4a574]"
+          class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-[var(--lx-fg-muted)] transition-colors hover:bg-accent hover:text-[var(--lx-fg)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--lx-accent)]"
           aria-label="Next Slide (Right Arrow)"
           title="Next Slide (→)"
         >
           <SkipForward size={17} />
         </Button>
 
-        <div class="mx-1 h-5 w-px bg-[#2e2e2e]" aria-hidden="true"></div>
+        <div class="mx-1 h-5 w-px bg-border" aria-hidden="true"></div>
 
         <!-- Speed / Interval Selector -->
         <div
-          class="flex items-center rounded-sm border border-[#2e2e2e] bg-[#0e0e0e] p-0.5"
+          class="flex items-center rounded-sm border border-border bg-[var(--lx-bg-well)] p-0.5"
         >
           {#each intervalOptions as sec}
             <button
@@ -1020,10 +1024,10 @@
                 startTime = performance.now();
               }}
               class={cn(
-                'rounded-sm px-2 py-0.5 text-xs font-medium tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c4a574]',
+                'rounded-sm px-2 py-0.5 text-xs font-medium tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--lx-accent)]',
                 intervalSeconds === sec
-                  ? 'bg-[#c4a574] font-semibold text-[#0e0e0e]'
-                  : 'text-[#9a9a9a] hover:text-[#ededed]',
+                  ? 'bg-[var(--lx-accent)] font-semibold text-[var(--lx-accent-fg)]'
+                  : 'text-[var(--lx-fg-muted)] hover:text-[var(--lx-fg)]',
               )}
               aria-label={t('slideshow.slideDuration', { seconds: sec })}
               title={t('slideshow.slideDuration', { seconds: sec })}
@@ -1033,7 +1037,7 @@
           {/each}
         </div>
 
-        <div class="mx-1 h-5 w-px bg-[#2e2e2e]" aria-hidden="true"></div>
+        <div class="mx-1 h-5 w-px bg-border" aria-hidden="true"></div>
 
         <!-- Shuffle Button -->
         <Button
@@ -1041,8 +1045,8 @@
           size="icon"
           onclick={toggleShuffle}
           class={cn(
-            'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-[#9a9a9a] transition-colors hover:bg-[#2e2e2e] hover:text-[#ededed] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c4a574]',
-            isShuffle && 'bg-[#2e2e2e] text-[#ededed] hover:bg-[#2e2e2e]',
+            'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-[var(--lx-fg-muted)] transition-colors hover:bg-accent hover:text-[var(--lx-fg)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--lx-accent)]',
+            isShuffle && 'bg-accent text-[var(--lx-fg)] hover:bg-accent',
           )}
           aria-label="Toggle Shuffle (S)"
           title={isShuffle ? 'Shuffle Active (S)' : 'Shuffle Disabled (S)'}
@@ -1057,8 +1061,8 @@
           size="icon"
           onclick={toggleLoop}
           class={cn(
-            'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-[#9a9a9a] transition-colors hover:bg-[#2e2e2e] hover:text-[#ededed] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c4a574]',
-            isLoop && 'bg-[#2e2e2e] text-[#ededed] hover:bg-[#2e2e2e]',
+            'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-[var(--lx-fg-muted)] transition-colors hover:bg-accent hover:text-[var(--lx-fg)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--lx-accent)]',
+            isLoop && 'bg-accent text-[var(--lx-fg)] hover:bg-accent',
           )}
           aria-label="Toggle Loop (R)"
           title={isLoop ? 'Loop Active (R)' : 'Loop Disabled (R)'}
@@ -1067,7 +1071,7 @@
           <Repeat size={16} />
         </Button>
 
-        <div class="mx-1 h-5 w-px bg-[#2e2e2e]" aria-hidden="true"></div>
+        <div class="mx-1 h-5 w-px bg-border" aria-hidden="true"></div>
 
         <!-- Pick Button -->
         <Button
@@ -1075,15 +1079,15 @@
           size="icon"
           onclick={togglePick}
           class={cn(
-            'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-[#9a9a9a] transition-colors hover:bg-[#2e2e2e] hover:text-[#ededed] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c4a574]',
+            'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-[var(--lx-fg-muted)] transition-colors hover:bg-accent hover:text-[var(--lx-fg)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--lx-accent)]',
             isPicked &&
-              'bg-[#2e2e2e] text-[#d45959] hover:bg-[#2e2e2e] hover:text-[#d45959]',
+              'bg-[var(--lx-pick)] text-[var(--lx-pick-fg)] hover:bg-[var(--lx-pick)] hover:text-[var(--lx-pick-fg)]',
           )}
           aria-label={isPicked ? 'Unflag pick (P)' : 'Pick (P)'}
           title={isPicked ? 'Picked (P)' : 'Pick (P)'}
           aria-pressed={isPicked}
         >
-          <Flag size={16} class={isPicked ? 'fill-[#d45959]' : ''} />
+          <Flag size={16} class={isPicked ? 'fill-current' : ''} />
         </Button>
 
         <Button
@@ -1091,9 +1095,9 @@
           size="icon"
           onclick={toggleReject}
           class={cn(
-            'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-[#9a9a9a] transition-colors hover:bg-[#2e2e2e] hover:text-[#ededed] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c4a574]',
+            'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-[var(--lx-fg-muted)] transition-colors hover:bg-accent hover:text-[var(--lx-fg)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--lx-accent)]',
             cullFlag === 'rejected' &&
-              'bg-[#2e2e2e] text-[#ededed] hover:bg-[#2e2e2e]',
+              'bg-accent text-[var(--lx-fg)] hover:bg-accent',
           )}
           aria-label={cullFlag === 'rejected'
             ? 'Unflag reject (X)'
@@ -1109,7 +1113,7 @@
           size="icon"
           onclick={() => mark('unflag', true)}
           disabled={cullFlag === 'unflagged'}
-          class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-[#9a9a9a] transition-colors hover:bg-[#2e2e2e] hover:text-[#ededed] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c4a574]"
+          class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-[var(--lx-fg-muted)] transition-colors hover:bg-accent hover:text-[var(--lx-fg)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--lx-accent)]"
           aria-label="Unflag (U)"
           title="Unflag (U)"
         >
