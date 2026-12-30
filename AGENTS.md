@@ -113,21 +113,34 @@ A local-only product specification lives in `product-spec/` as its own standalon
 
 ## Guidelines for AI Contributions
 
-### Svelte 5 (Runes)
+### Frontend (SvelteKit + Svelte 5)
 - **ALWAYS** use Svelte 5 Runes (`$state`, `$derived`, `$props`, `$effect`) for reactivity. Avoid legacy Svelte 4 syntax unless modifying legacy files.
 - Use `Snippet` for reusable UI fragments within components.
+- **SSG**: Configured with `@sveltejs/adapter-static` and `fallback: "index.html"`; do not use SSR or server-side SvelteKit features.
+- **TypeScript**: Use strict typing; use the `@/` alias for `src/` imports.
 
 ### Tauri 2
 - Use the Tauri 2 API for filesystem access, dialogs, and window management.
-- Backend logic should be implemented in the Rust workspace crates (`src-tauri/gallery-core`, `src-tauri/services`, `src-tauri/infra`) and exposed via `#[tauri::command]` in `src-tauri/src/tauri_api/commands.rs`.
+- **Command/event flow**: UI action -> `#[tauri::command]` in `src-tauri/src/tauri_api/commands.rs` -> service -> infra/DB. Send background progress (e.g., indexing) via `src-tauri/src/tauri_api/events.rs`.
+
+### Backend (Rust Workspace)
+- **Crates**: `gallery-core` (domain models, traits, error types), `infra` (SQLite/`sqlx`, `image` processing, local FS), `services` (business logic coordinating core and infra), `src-tauri` (Tauri commands, events, app state).
+- **Errors**: Use `thiserror` in library crates (`gallery-core`, `infra`, `services`); use `anyhow` ONLY in `src-tauri`.
+- **Async / DB**: Use `tokio` for async, `async-trait` for traits in `gallery-core`, and `sqlx` with SQLite migrations in `src-tauri/infra/migrations`.
 
 ### Database / SQLite
 - Use forward-only additive SQLite migrations only; never rewrite an existing migration.
 - Keep independent user marks (e.g., `photo_marks` ratings/labels) in tables separate from `cull_flags`, because `cull_flags` deletes rows on `Unflag`.
 
 ### Styling
-- Use Tailwind CSS classes for styling.
-- Follow the existing design system for consistency.
+- Use Tailwind CSS v4 classes; avoid inline styles.
+- Prefer components in `src/lib/components/ui` (`bits-ui`) and `@lucide/svelte` for icons. Follow the existing design system for consistency.
+
+### Performance & Media Loading
+- **Progressive loading**: Return metadata immediately; generate thumbnails in the background.
+- **Media transport**: Use the unified Rust loopback media server (`http://127.0.0.1:<port>/m/<token>/...`, see `src/lib/protocolImage.ts`) for both dev and release; `asset://`, `lixa-thumbnail://`, and Vite dev routes are legacy fallback only while the base URL is null.
+- **Scaling**: ALWAYS use `DynamicImage::thumbnail()` instead of `resize()` for previews.
+- **Indexing & concurrency**: Background indexing must stay strictly sequential with a micro-sleep (e.g., 50ms) between images; cap foreground (sync) processing at 2 concurrent threads.
 
 ### File Operations
 - Ensure all file operations are handled safely using Tauri's plugins (e.g., `plugin-fs`, `plugin-dialog`).
