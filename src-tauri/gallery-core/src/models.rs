@@ -126,6 +126,9 @@ pub struct PhotoMetadata {
     /// RAW sibling of a JPEG, or the JPEG sibling when the primary is the RAW.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sidecar_path: Option<String>,
+    /// Byte size of `sidecar_path` when paired; `0` when unpaired or unreadable.
+    #[serde(default)]
+    pub sidecar_size: u64,
     /// JPEG the viewer should open instead of `path` (embedded RAW preview).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview_path: Option<String>,
@@ -141,6 +144,17 @@ pub struct PhotoMetadata {
     pub unreadable_reason: Option<String>,
 }
 
+/// Direct, non-recursive summary for one folder (never walks descendants).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FolderStats {
+    pub frame_count: u64,
+    pub file_count: u64,
+    pub total_bytes: u64,
+    pub pair_count: u64,
+    pub heic_count: u64,
+    pub updated_at: i64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FolderNode {
     pub name: String,
@@ -149,6 +163,10 @@ pub struct FolderNode {
     /// Subfolders exist. `children` stays empty until that level is requested.
     #[serde(default)]
     pub has_children: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stats: Option<FolderStats>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relative_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -287,6 +305,7 @@ mod tests {
             thumbnail_path: "/tmp/thumb.webp".to_string(),
             path: "/home/user/test.jpg".to_string(),
             sidecar_path: None,
+            sidecar_size: 0,
             preview_path: None,
             exif: None,
             is_raw: false,
@@ -312,6 +331,7 @@ mod tests {
         }"#;
         let photo: PhotoMetadata = serde_json::from_str(json).unwrap();
         assert!(photo.sidecar_path.is_none());
+        assert_eq!(photo.sidecar_size, 0);
         assert!(photo.preview_path.is_none());
         assert!(photo.exif.is_none());
         assert!(!photo.is_raw);
@@ -330,6 +350,7 @@ mod tests {
             thumbnail_path: String::new(),
             path: "/home/user/broken.jpg".to_string(),
             sidecar_path: None,
+            sidecar_size: 0,
             preview_path: None,
             exif: None,
             is_raw: false,

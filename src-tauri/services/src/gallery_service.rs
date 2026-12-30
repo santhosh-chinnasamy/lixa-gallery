@@ -1,12 +1,12 @@
 use gallery_core::benchmark::BenchmarkLogger;
 use gallery_core::events::EventHub;
-use gallery_core::formats::{group_raw_jpeg_pairs, is_raw_path};
+use gallery_core::formats::{group_raw_jpeg_pairs, is_heic_path, is_raw_path};
 use gallery_core::fs::FileSystem;
 use gallery_core::image::ImageProcessor;
 use gallery_core::models::{
-    FileMetadata, FolderNode, FolderScanResult, LoadingMode, PhotoMetadata, Result,
+    FileMetadata, FolderNode, FolderScanResult, FolderStats, LoadingMode, PhotoMetadata, Result,
 };
-use gallery_core::repos::{CachedPhotoRecord, PhotoRepository};
+use gallery_core::repos::{CachedPhotoRecord, FolderStatsRepository, PhotoRepository};
 use gallery_core::thumbnail_cache::stored_thumbnail_is_current;
 use gallery_core::work::{StaleCheck, WorkKey, WorkPriority};
 use gallery_core::work_scheduler::ImageWorkScheduler;
@@ -18,6 +18,7 @@ use std::{
 
 pub struct GalleryService {
     photo_repo: Arc<dyn PhotoRepository>,
+    folder_stats_repo: Arc<dyn FolderStatsRepository>,
     image_processor: Arc<dyn ImageProcessor>,
     fs: Arc<dyn FileSystem>,
     benchmark_logger: Arc<dyn BenchmarkLogger>,
@@ -29,6 +30,7 @@ pub struct GalleryService {
 impl GalleryService {
     pub fn new(
         photo_repo: Arc<dyn PhotoRepository>,
+        folder_stats_repo: Arc<dyn FolderStatsRepository>,
         image_processor: Arc<dyn ImageProcessor>,
         fs: Arc<dyn FileSystem>,
         benchmark_logger: Arc<dyn BenchmarkLogger>,
@@ -37,6 +39,7 @@ impl GalleryService {
     ) -> Self {
         Self {
             photo_repo,
+            folder_stats_repo,
             image_processor,
             fs,
             benchmark_logger,
@@ -110,9 +113,14 @@ impl GalleryService {
         let mut metadata_stream = stream::iter(groups)
             .map(|group| async move {
                 let file_path = group.primary;
-                let sidecar = group
-                    .sidecar
+                let sidecar_path_buf = group.sidecar;
+                let sidecar = sidecar_path_buf
+                    .as_ref()
                     .map(|path| path.to_string_lossy().into_owned());
+                let sidecar_size = match sidecar_path_buf.as_ref() {
+                    Some(sidecar_path) => fs_ref.file_len(sidecar_path).await.unwrap_or(0),
+                    None => 0,
+                };
                 let path_str = file_path.to_string_lossy().to_string();
                 let is_raw = is_raw_path(&file_path);
                 let current_metadata = match fs_ref.get_file_metadata(&file_path).await {
@@ -134,6 +142,7 @@ impl GalleryService {
                             thumbnail_path: String::new(),
                             path: path_str,
                             sidecar_path: sidecar,
+                            sidecar_size,
                             preview_path: None,
                             exif: None,
                             is_raw,
@@ -151,12 +160,14 @@ impl GalleryService {
                             thumbnail_path: record.thumbnail_path.clone(),
                             path: path_str,
                             sidecar_path: sidecar.clone(),
+                            sidecar_size,
                             preview_path: record.preview_path.clone(),
                             exif: record.exif.clone(),
                             is_raw,
                             unreadable_reason: record.unreadable_reason.clone(),
                         };
-                        let persist = record.sidecar_path != sidecar;
+                        let persist = record.sidecar_path != sidecar
+                            || record.sidecar_size != sidecar_size as i64;
                         return MetaResult::Cached {
                             photo,
                             persist,
@@ -175,12 +186,14 @@ impl GalleryService {
                             thumbnail_path: record.thumbnail_path.clone(),
                             path: path_str,
                             sidecar_path: sidecar.clone(),
+                            sidecar_size,
                             preview_path: record.preview_path.clone(),
                             exif: record.exif.clone(),
                             is_raw,
                             unreadable_reason: None,
                         };
-                        let persist = record.sidecar_path != sidecar;
+                        let persist = record.sidecar_path != sidecar
+                            || record.sidecar_size != sidecar_size as i64;
                         let needs_exif = record.exif.is_none();
                         return MetaResult::Cached {
                             photo,
@@ -195,6 +208,7 @@ impl GalleryService {
                     thumbnail_path: String::new(),
                     path: path_str,
                     sidecar_path: sidecar,
+                    sidecar_size,
                     preview_path: None,
                     exif: None,
                     is_raw,
@@ -228,6 +242,18 @@ impl GalleryService {
 
         if !pending_writes.is_empty() {
             self.photo_repo.batch_insert_photos(&pending_writes).await?;
+        }
+
+        // Direct-folder stats come straight from the scan groups already in
+        // memory: no extra directory listing or file stat is needed here.
+        let folder_stats =
+            folder_stats_from_photos(all_photos.iter().chain(needs_processing.iter()));
+        if let Err(err) = self
+            .folder_stats_repo
+            .upsert_folder_stats(folder, folder, &folder_stats)
+            .await
+        {
+            log::warn!("Could not persist folder stats for {folder}: {err}");
         }
 
         let final_result = if mode == LoadingMode::Lazy {
@@ -274,6 +300,7 @@ impl GalleryService {
                             photo.metadata.size,
                         );
                         let sidecar = photo.sidecar_path.clone();
+                        let sidecar_size = photo.sidecar_size;
                         let is_raw = photo.is_raw;
                         let metadata = photo.metadata.clone();
                         let path = photo.path.clone();
@@ -297,6 +324,7 @@ impl GalleryService {
                         {
                             Ok(mut meta) => {
                                 meta.sidecar_path = sidecar;
+                                meta.sidecar_size = sidecar_size;
                                 meta.is_raw = is_raw;
                                 meta.unreadable_reason = None;
                                 Ok(meta)
@@ -312,6 +340,7 @@ impl GalleryService {
                                     thumbnail_path: String::new(),
                                     path,
                                     sidecar_path: sidecar,
+                                    sidecar_size,
                                     preview_path: None,
                                     exif: None,
                                     is_raw,
@@ -443,6 +472,7 @@ impl GalleryService {
                             photo.metadata.size,
                         );
                         let sidecar = photo.sidecar_path.clone();
+                        let sidecar_size = photo.sidecar_size;
                         let is_raw = photo.is_raw;
                         let prior_exif = photo.exif.clone();
                         let metadata = photo.metadata.clone();
@@ -467,6 +497,7 @@ impl GalleryService {
                         {
                             Ok(mut processed) => {
                                 processed.sidecar_path = sidecar;
+                                processed.sidecar_size = sidecar_size;
                                 processed.is_raw = is_raw;
                                 processed.unreadable_reason = None;
                                 match (&mut processed.exif, prior_exif) {
@@ -493,6 +524,7 @@ impl GalleryService {
                                     thumbnail_path: String::new(),
                                     path,
                                     sidecar_path: sidecar,
+                                    sidecar_size,
                                     preview_path: None,
                                     exif: prior_exif,
                                     is_raw,
@@ -655,6 +687,7 @@ impl GalleryService {
                             thumbnail_path: String::new(),
                             path: path_str,
                             sidecar_path: None,
+                            sidecar_size: 0,
                             preview_path: Some(preview.to_string_lossy().into_owned()),
                             exif: None,
                             is_raw: is_raw_path(&path),
@@ -735,6 +768,56 @@ impl GalleryService {
         Ok(metadata)
     }
 
+    /// Direct, non-recursive stats for one folder: one directory listing and
+    /// one byte-size stat per primary/sidecar file, with no image decoding.
+    async fn compute_direct_folder_stats(&self, folder_path: &Path) -> Result<FolderStats> {
+        let image_files = self.fs.list_images_in_dir(folder_path).await?;
+        let groups = group_raw_jpeg_pairs(image_files);
+
+        let mut stats = FolderStats {
+            updated_at: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_secs() as i64)
+                .unwrap_or(0),
+            ..Default::default()
+        };
+
+        for group in groups {
+            let primary_size = self.fs.file_len(&group.primary).await.unwrap_or(0);
+            let sidecar_size = match group.sidecar.as_ref() {
+                Some(sidecar) => self.fs.file_len(sidecar).await.unwrap_or(0),
+                None => 0,
+            };
+            stats.frame_count += 1;
+            stats.file_count += if group.sidecar.is_some() { 2 } else { 1 };
+            stats.pair_count += if group.sidecar.is_some() { 1 } else { 0 };
+            stats.total_bytes += primary_size + sidecar_size;
+            // HEIC/HEIF count matches the entries yielded by
+            // `list_images_in_dir` (macOS-only today until cross-platform HEIC
+            // decoding lands), so SD/NAS scans do not need another directory walk.
+            if is_heic_path(&group.primary) {
+                stats.heic_count += 1;
+            }
+        }
+
+        Ok(stats)
+    }
+
+    /// Recompute and persist cached stats for one folder under its root.
+    pub async fn refresh_folder_stats(
+        &self,
+        root_path: &str,
+        folder_path: &str,
+    ) -> Result<FolderStats> {
+        let stats = self
+            .compute_direct_folder_stats(Path::new(folder_path))
+            .await?;
+        self.folder_stats_repo
+            .upsert_folder_stats(root_path, folder_path, &stats)
+            .await?;
+        Ok(stats)
+    }
+
     /// One directory level. The sidebar asks again when a node is expanded,
     /// so opening a folder does not walk the rest of the tree.
     pub async fn get_folder_tree(&self, root: &str) -> Result<FolderNode> {
@@ -760,12 +843,37 @@ impl GalleryService {
                 .await
                 .map(|nested| !nested.is_empty())
                 .unwrap_or(false);
+            let relative_path = Path::new(&path_str)
+                .strip_prefix(root_path)
+                .map(|relative| {
+                    relative
+                        .components()
+                        .map(|component| component.as_os_str().to_string_lossy())
+                        .collect::<Vec<_>>()
+                        .join("/")
+                })
+                .ok();
             children.push(FolderNode {
                 name: child_name,
                 path: path_str,
                 children: Vec::new(),
                 has_children,
+                stats: None,
+                relative_path,
             });
+        }
+
+        let mut paths = Vec::with_capacity(children.len() + 1);
+        paths.push(root.to_string());
+        paths.extend(children.iter().map(|child| child.path.clone()));
+        let mut stats_map = self
+            .folder_stats_repo
+            .get_folder_stats_batch(root, &paths)
+            .await
+            .unwrap_or_default();
+
+        for child in &mut children {
+            child.stats = stats_map.remove(&child.path);
         }
 
         let has_children = !children.is_empty();
@@ -774,6 +882,8 @@ impl GalleryService {
             path: root.to_string(),
             children,
             has_children,
+            stats: stats_map.remove(root),
+            relative_path: Some(String::new()),
         })
     }
 }
@@ -797,6 +907,9 @@ async fn materialize_inner(
             if metadata.sidecar_path.is_none() {
                 metadata.sidecar_path = row.sidecar_path;
             }
+            if metadata.sidecar_size == 0 {
+                metadata.sidecar_size = row.sidecar_size;
+            }
             match (&mut metadata.exif, row.exif) {
                 (Some(incoming), Some(prior)) => incoming.merge_gaps_from(&prior),
                 (None, Some(prior)) => metadata.exif = Some(prior),
@@ -811,6 +924,27 @@ async fn materialize_inner(
         .batch_insert_photos(std::slice::from_ref(&metadata))
         .await?;
     Ok(metadata)
+}
+
+fn folder_stats_from_photos<'a>(photos: impl Iterator<Item = &'a PhotoMetadata>) -> FolderStats {
+    let mut stats = FolderStats {
+        updated_at: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_secs() as i64)
+            .unwrap_or(0),
+        ..Default::default()
+    };
+    for photo in photos {
+        let has_sidecar = photo.sidecar_path.is_some();
+        stats.frame_count += 1;
+        stats.file_count += if has_sidecar { 2 } else { 1 };
+        stats.pair_count += if has_sidecar { 1 } else { 0 };
+        stats.total_bytes += photo.metadata.size + photo.sidecar_size;
+        if is_heic_path(Path::new(&photo.path)) {
+            stats.heic_count += 1;
+        }
+    }
+    stats
 }
 
 fn format_unreadable_reason(err: impl std::fmt::Display) -> String {

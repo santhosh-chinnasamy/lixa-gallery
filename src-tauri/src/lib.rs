@@ -265,6 +265,7 @@ pub fn run() {
             commands::save_workspace,
             commands::get_workspaces,
             commands::get_folder_tree,
+            commands::refresh_folder_stats,
             commands::open_logs_dir,
             commands::get_log_dir,
             commands::build_diagnostic_report,
@@ -321,6 +322,8 @@ pub fn run() {
 
                 let fs = std::sync::Arc::new(infra::fs_ops::LocalFileSystem);
                 let photo_repo = std::sync::Arc::new(db::SqlitePhotoRepository::new(pool.clone()));
+                let folder_stats_repo =
+                    std::sync::Arc::new(db::SqliteFolderStatsRepository::new(pool.clone()));
                 let marks = std::sync::Arc::new(db::SqliteFavouriteRepository::new(pool.clone()));
                 let workspace_repo = std::sync::Arc::new(db::SqliteWorkspaceRepository::new(pool));
                 let image_processor = std::sync::Arc::new(infra::image::RayonImageProcessor::new());
@@ -333,6 +336,7 @@ pub fn run() {
 
                 let gallery = services::gallery_service::GalleryService::new(
                     photo_repo.clone(),
+                    folder_stats_repo,
                     image_processor,
                     fs.clone(),
                     benchmark_logger,

@@ -20,6 +20,7 @@ export interface PhotoMetadata {
   thumbnail_path: string;
   path: string;
   sidecar_path?: string;
+  sidecar_size?: number;
   preview_path?: string;
   exif?: ExifInfo;
   is_raw?: boolean;

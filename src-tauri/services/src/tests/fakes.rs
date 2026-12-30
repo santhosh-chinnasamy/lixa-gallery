@@ -4,11 +4,14 @@ use gallery_core::events::EventHub;
 use gallery_core::fs::FileSystem;
 use gallery_core::image::ImageProcessor;
 use gallery_core::models::{
-    CullFlag, Favourite, FileMetadata, GalleryError, PhotoCullState, PhotoMetadata, Result,
+    CullFlag, Favourite, FileMetadata, FolderStats, GalleryError, PhotoCullState, PhotoMetadata,
+    Result,
 };
 use gallery_core::repos::{
-    CachedPhotoRecord, CullFlagRepository, FavouriteRepository, PhotoRepository,
+    CachedPhotoRecord, CullFlagRepository, FavouriteRepository, FolderStatsRepository,
+    PhotoRepository,
 };
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -175,6 +178,7 @@ impl ImageProcessor for FakeImageProcessor {
             thumbnail_path: "thumb".to_string(),
             path: path.to_string_lossy().to_string(),
             sidecar_path: None,
+            sidecar_size: 0,
             preview_path: None,
             exif: None,
             is_raw: gallery_core::formats::is_raw_path(path),
@@ -213,6 +217,7 @@ impl PhotoRepository for FakePhotoRepository {
                 exif: p.exif.clone(),
                 preview_path: p.preview_path.clone(),
                 sidecar_path: p.sidecar_path.clone(),
+                sidecar_size: p.sidecar_size as i64,
                 unreadable_reason: p.unreadable_reason.clone(),
             })
             .collect())
@@ -431,6 +436,75 @@ impl gallery_core::repos::WorkspaceRepository for FakeWorkspaceRepository {
     async fn remove_workspace(&self, id: &str) -> Result<()> {
         self.workspaces.lock().unwrap().retain(|w| w.id != id);
         Ok(())
+    }
+}
+
+pub struct FakeFolderStatsRepository {
+    pub rows: Mutex<HashMap<(String, String), FolderStats>>,
+}
+
+impl FakeFolderStatsRepository {
+    pub fn new() -> Self {
+        Self {
+            rows: Mutex::new(HashMap::new()),
+        }
+    }
+}
+
+impl Default for FakeFolderStatsRepository {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[async_trait]
+impl FolderStatsRepository for FakeFolderStatsRepository {
+    async fn upsert_folder_stats(
+        &self,
+        root_path: &str,
+        folder_path: &str,
+        stats: &FolderStats,
+    ) -> Result<()> {
+        self.rows.lock().unwrap().insert(
+            (root_path.to_string(), folder_path.to_string()),
+            stats.clone(),
+        );
+        Ok(())
+    }
+
+    async fn get_folder_stats(
+        &self,
+        root_path: &str,
+        folder_path: &str,
+    ) -> Result<Option<FolderStats>> {
+        Ok(self
+            .rows
+            .lock()
+            .unwrap()
+            .get(&(root_path.to_string(), folder_path.to_string()))
+            .cloned())
+    }
+
+    async fn get_folder_stats_batch(
+        &self,
+        root_path: &str,
+        folder_paths: &[String],
+    ) -> Result<HashMap<String, FolderStats>> {
+        let rows = self.rows.lock().unwrap();
+        let mut result = HashMap::new();
+        for folder_path in folder_paths {
+            let exact = rows.get(&(root_path.to_string(), folder_path.clone()));
+            let row = exact.cloned().or_else(|| {
+                rows.iter()
+                    .filter(|((_, path), _)| path == folder_path)
+                    .max_by_key(|((_, _), stats)| stats.updated_at)
+                    .map(|(_, stats)| stats.clone())
+            });
+            if let Some(stats) = row {
+                result.insert(folder_path.clone(), stats);
+            }
+        }
+        Ok(result)
     }
 }
 

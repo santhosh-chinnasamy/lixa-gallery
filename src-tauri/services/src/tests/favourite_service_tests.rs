@@ -60,6 +60,7 @@ async fn test_get_favourite_photos_and_groups() {
             thumbnail_path: "thumb1".to_string(),
             path: "/wedding/img1.jpg".to_string(),
             sidecar_path: None,
+            sidecar_size: 0,
             preview_path: None,
             exif: None,
             is_raw: false,

@@ -1,6 +1,7 @@
 use super::fakes::*;
 use crate::gallery_service::GalleryService;
-use gallery_core::models::{FileMetadata, GalleryError, LoadingMode, PhotoMetadata};
+use gallery_core::models::{FileMetadata, FolderStats, GalleryError, LoadingMode, PhotoMetadata};
+use gallery_core::repos::FolderStatsRepository;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -27,6 +28,7 @@ async fn test_scan_folder_finds_new_images() {
 
     let service = GalleryService::new(
         repo.clone(),
+        Arc::new(FakeFolderStatsRepository::new()),
         processor,
         fs,
         logger,
@@ -87,6 +89,7 @@ async fn test_scan_folder_groups_a_raw_jpeg_pair() {
     });
     let service = GalleryService::new(
         repo,
+        Arc::new(FakeFolderStatsRepository::new()),
         Arc::new(FakeImageProcessor),
         fs,
         Arc::new(FakeBenchmarkLogger),
@@ -208,6 +211,7 @@ fn service_with(fs: Arc<dyn gallery_core::fs::FileSystem>) -> GalleryService {
         Arc::new(FakePhotoRepository {
             photos: Mutex::new(vec![]),
         }),
+        Arc::new(FakeFolderStatsRepository::new()),
         Arc::new(FakeImageProcessor),
         fs,
         Arc::new(FakeBenchmarkLogger),
@@ -291,6 +295,7 @@ async fn lazy_scan_returns_without_waiting_on_exif_or_convert() {
         Arc::new(FakePhotoRepository {
             photos: Mutex::new(vec![]),
         }),
+        Arc::new(FakeFolderStatsRepository::new()),
         processor.clone(),
         fs,
         Arc::new(FakeBenchmarkLogger),
@@ -399,6 +404,7 @@ impl gallery_core::image::ImageProcessor for ColdRawPreviewProcessor {
             thumbnail_path: "/thumbs/raw.webp".to_string(),
             path: path.to_string_lossy().to_string(),
             sidecar_path: None,
+            sidecar_size: 0,
             preview_path: Some("/thumbs/raw-preview.webp".to_string()),
             exif: None,
             is_raw: true,
@@ -442,6 +448,7 @@ async fn cold_raw_preview_uses_materialization_not_raw_image_open() {
         Arc::new(FakePhotoRepository {
             photos: Mutex::new(vec![]),
         }),
+        Arc::new(FakeFolderStatsRepository::new()),
         Arc::new(ColdRawPreviewProcessor),
         fs,
         Arc::new(FakeBenchmarkLogger),
@@ -502,8 +509,18 @@ impl gallery_core::fs::FileSystem for ScanFs {
         Ok(Vec::new())
     }
 
-    async fn file_len(&self, _path: &Path) -> gallery_core::models::Result<u64> {
-        Ok(0)
+    async fn file_len(&self, path: &Path) -> gallery_core::models::Result<u64> {
+        let files = self.files.lock().unwrap();
+        files
+            .iter()
+            .find(|(listed, _)| listed == path)
+            .map(|(_, metadata)| metadata.size)
+            .ok_or_else(|| {
+                GalleryError::Io(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "not found",
+                ))
+            })
     }
 
     async fn sync_file(&self, _path: &Path) -> gallery_core::models::Result<()> {
@@ -650,6 +667,7 @@ async fn sync_scan_keeps_valid_stat_failed_and_decode_failed_files() {
     let processor = Arc::new(TestProcessor::new(&["/pics/corrupt.jpg"]));
     let service = GalleryService::new(
         repo.clone(),
+        Arc::new(FakeFolderStatsRepository::new()),
         processor,
         fs,
         Arc::new(FakeBenchmarkLogger),
@@ -737,6 +755,7 @@ async fn lazy_scan_persists_and_emits_unreadable_decode_failures() {
     let processor = Arc::new(TestProcessor::new(&["/pics/corrupt.jpg"]));
     let service = GalleryService::new(
         repo.clone(),
+        Arc::new(FakeFolderStatsRepository::new()),
         processor,
         fs,
         Arc::new(FakeBenchmarkLogger),
@@ -830,6 +849,7 @@ async fn unchanged_cached_unreadable_file_does_not_redecode() {
             thumbnail_path: String::new(),
             path: "/pics/broken.jpg".to_string(),
             sidecar_path: None,
+            sidecar_size: 0,
             preview_path: None,
             exif: None,
             is_raw: false,
@@ -839,6 +859,7 @@ async fn unchanged_cached_unreadable_file_does_not_redecode() {
     let processor = Arc::new(TestProcessor::new(&["/pics/broken.jpg"]));
     let service = GalleryService::new(
         repo.clone(),
+        Arc::new(FakeFolderStatsRepository::new()),
         processor.clone(),
         fs,
         Arc::new(FakeBenchmarkLogger),
@@ -874,6 +895,7 @@ async fn changed_unreadable_file_is_retried_and_clears_reason() {
     let processor = Arc::new(TestProcessor::new(&["/pics/repair.jpg"]));
     let service = GalleryService::new(
         repo.clone(),
+        Arc::new(FakeFolderStatsRepository::new()),
         processor.clone(),
         fs.clone(),
         Arc::new(FakeBenchmarkLogger),
@@ -920,6 +942,7 @@ async fn cancelled_sync_scan_does_not_record_unreadable_reason() {
     let processor = Arc::new(TestProcessor::new(&[]));
     let service = GalleryService::new(
         repo.clone(),
+        Arc::new(FakeFolderStatsRepository::new()),
         processor.clone(),
         fs.clone(),
         Arc::new(FakeBenchmarkLogger),
@@ -941,4 +964,202 @@ async fn cancelled_sync_scan_does_not_record_unreadable_reason() {
     assert!(persisted
         .iter()
         .all(|photo| photo.unreadable_reason.is_none()));
+}
+
+#[tokio::test]
+async fn scan_folder_records_sidecar_size_and_direct_folder_stats() {
+    let fs = scan_fs(
+        vec![
+            file_entry("/pics/IMG_0001.jpg", 10, 5),
+            file_entry("/pics/IMG_0001.CR2", 10, 30),
+            file_entry("/pics/IMG_0002.HEIC", 11, 9),
+            file_entry("/pics/solo.jpg", 12, 7),
+            file_entry("/pics/sub/nested.jpg", 13, 100),
+        ],
+        vec![],
+    );
+    let repo = Arc::new(FakePhotoRepository {
+        photos: Mutex::new(vec![]),
+    });
+    let stats_repo = Arc::new(FakeFolderStatsRepository::new());
+    let service = GalleryService::new(
+        repo.clone(),
+        stats_repo.clone(),
+        Arc::new(TestProcessor::new(&[])),
+        fs,
+        Arc::new(FakeBenchmarkLogger),
+        tokio::runtime::Handle::current(),
+        Arc::new(FakeEventHub),
+    );
+
+    let results = service
+        .scan_folder("/pics", "/thumbs", LoadingMode::Sync)
+        .await
+        .unwrap();
+
+    let pair = results
+        .photos
+        .iter()
+        .find(|photo| photo.path == "/pics/IMG_0001.jpg")
+        .unwrap();
+    assert_eq!(pair.sidecar_path.as_deref(), Some("/pics/IMG_0001.CR2"));
+    assert_eq!(pair.sidecar_size, 30);
+    let solo = results
+        .photos
+        .iter()
+        .find(|photo| photo.path == "/pics/solo.jpg")
+        .unwrap();
+    assert!(solo.sidecar_path.is_none());
+    assert_eq!(solo.sidecar_size, 0);
+
+    let persisted_pair = repo
+        .photos
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|photo| photo.path == "/pics/IMG_0001.jpg")
+        .cloned()
+        .unwrap();
+    assert_eq!(persisted_pair.sidecar_size, 30);
+
+    let stats = stats_repo
+        .get_folder_stats("/pics", "/pics")
+        .await
+        .unwrap()
+        .expect("scan persists direct folder stats");
+    assert_eq!(stats.frame_count, 3);
+    assert_eq!(stats.file_count, 4);
+    assert_eq!(stats.total_bytes, 5 + 30 + 9 + 7);
+    assert_eq!(stats.pair_count, 1);
+    assert_eq!(stats.heic_count, 1);
+    assert!(stats.updated_at > 0);
+    // Nested subfolders are not part of the direct stats.
+    let rows = stats_repo.rows.lock().unwrap();
+    assert!(!rows.contains_key(&("/pics".to_string(), "/pics/sub".to_string())));
+}
+
+#[tokio::test]
+async fn refresh_folder_stats_is_non_recursive_and_does_not_decode() {
+    let fs = scan_fs(
+        vec![
+            file_entry("/root/album/a.jpg", 10, 10),
+            file_entry("/root/album/b.jpg", 10, 4),
+            file_entry("/root/album/b.CR2", 10, 20),
+            file_entry("/root/album/sub/deep.jpg", 10, 999),
+        ],
+        vec![],
+    );
+    let repo = Arc::new(FakePhotoRepository {
+        photos: Mutex::new(vec![]),
+    });
+    let stats_repo = Arc::new(FakeFolderStatsRepository::new());
+    let processor = Arc::new(TestProcessor::new(&[]));
+    let service = GalleryService::new(
+        repo,
+        stats_repo.clone(),
+        processor.clone(),
+        fs,
+        Arc::new(FakeBenchmarkLogger),
+        tokio::runtime::Handle::current(),
+        Arc::new(FakeEventHub),
+    );
+
+    let stats = service
+        .refresh_folder_stats("/root", "/root/album")
+        .await
+        .unwrap();
+
+    assert_eq!(stats.frame_count, 2);
+    assert_eq!(stats.file_count, 3);
+    assert_eq!(stats.total_bytes, 10 + 4 + 20);
+    assert_eq!(stats.pair_count, 1);
+    assert_eq!(stats.heic_count, 0);
+    assert!(stats.updated_at > 0);
+    assert_eq!(processor.convert_count(), 0);
+
+    assert_eq!(
+        stats_repo
+            .get_folder_stats("/root", "/root/album")
+            .await
+            .unwrap(),
+        Some(stats)
+    );
+    let rows = stats_repo.rows.lock().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert!(!rows.contains_key(&("/root".to_string(), "/root/album/sub".to_string())));
+}
+
+#[tokio::test]
+async fn folder_tree_attaches_cached_stats_and_relative_paths() {
+    let fs = Arc::new(ListingFs::new(vec![
+        ("/pics", vec!["/pics/deep", "/pics/leaf"]),
+        ("/pics/deep", vec!["/pics/deep/nested"]),
+        ("/pics/deep/nested", vec!["/pics/deep/nested/more"]),
+        ("/pics/leaf", vec![]),
+    ]));
+    let stats = |frame_count: u64, total_bytes: u64, updated_at: i64| FolderStats {
+        frame_count,
+        file_count: frame_count,
+        total_bytes,
+        pair_count: 0,
+        heic_count: 0,
+        updated_at,
+    };
+    let stats_repo = Arc::new(FakeFolderStatsRepository::new());
+    {
+        let mut rows = stats_repo.rows.lock().unwrap();
+        rows.insert(("/pics".to_string(), "/pics".to_string()), stats(1, 100, 5));
+        rows.insert(
+            ("/pics".to_string(), "/pics/deep".to_string()),
+            stats(2, 200, 6),
+        );
+        rows.insert(
+            ("/pics".to_string(), "/pics/leaf".to_string()),
+            stats(3, 300, 7),
+        );
+        rows.insert(
+            ("/pics".to_string(), "/pics/deep/nested".to_string()),
+            stats(9, 900, 8),
+        );
+    }
+    let service = GalleryService::new(
+        Arc::new(FakePhotoRepository {
+            photos: Mutex::new(vec![]),
+        }),
+        stats_repo,
+        Arc::new(FakeImageProcessor),
+        fs.clone(),
+        Arc::new(FakeBenchmarkLogger),
+        tokio::runtime::Handle::current(),
+        Arc::new(FakeEventHub),
+    );
+
+    let tree = service.get_folder_tree("/pics").await.unwrap();
+
+    assert_eq!(tree.stats, Some(stats(1, 100, 5)));
+    assert_eq!(tree.relative_path.as_deref(), Some(""));
+    assert_eq!(tree.children.len(), 2);
+
+    let deep = &tree.children[0];
+    assert_eq!(deep.name, "deep");
+    assert_eq!(deep.stats, Some(stats(2, 200, 6)));
+    assert_eq!(deep.relative_path.as_deref(), Some("deep"));
+    assert!(deep.has_children);
+    assert!(deep.children.is_empty());
+
+    let leaf = &tree.children[1];
+    assert_eq!(leaf.name, "leaf");
+    assert_eq!(leaf.stats, Some(stats(3, 300, 7)));
+    assert_eq!(leaf.relative_path.as_deref(), Some("leaf"));
+    assert!(!leaf.has_children);
+    assert!(leaf.children.is_empty());
+
+    assert_eq!(
+        fs.calls(),
+        vec![
+            "/pics".to_string(),
+            "/pics/deep".to_string(),
+            "/pics/leaf".to_string(),
+        ]
+    );
 }

@@ -43,6 +43,10 @@ pub fn is_jpeg_extension(ext: &str) -> bool {
     matches!(ext, "jpg" | "jpeg")
 }
 
+pub fn is_heic_extension(ext: &str) -> bool {
+    matches!(ext, "heic" | "heif")
+}
+
 pub fn extension(path: &Path) -> String {
     path.extension()
         .and_then(|ext| ext.to_str())
@@ -52,6 +56,10 @@ pub fn extension(path: &Path) -> String {
 
 pub fn is_raw_path(path: &Path) -> bool {
     is_raw_extension(&extension(path))
+}
+
+pub fn is_heic_path(path: &Path) -> bool {
+    is_heic_extension(&extension(path))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -148,6 +156,15 @@ mod tests {
         }
         assert!(!is_raw_extension("jpg"));
         assert!(!is_raw_extension("tiff"));
+    }
+
+    #[test]
+    fn heic_extensions_cover_heic_and_heif() {
+        assert!(is_heic_extension("heic"));
+        assert!(is_heic_extension("heif"));
+        assert!(is_heic_path(Path::new("/pics/IMG_0001.HEIF")));
+        assert!(!is_heic_extension("jpg"));
+        assert!(!is_heic_path(Path::new("/pics/IMG_0001.jpg")));
     }
 
     #[test]

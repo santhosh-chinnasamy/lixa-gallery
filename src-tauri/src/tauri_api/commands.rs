@@ -2,7 +2,7 @@ use crate::tauri_api::events::TauriEventHub;
 use crate::tauri_api::state::AppState;
 use gallery_core::models::{
     CullFlag, ExportOptions, ExportReport, Favourite, FavouriteFolderGroup, FolderNode,
-    FolderScanResult, LoadingMode, PhotoCullState, PhotoMetadata, Workspace,
+    FolderScanResult, FolderStats, LoadingMode, PhotoCullState, PhotoMetadata, Workspace,
 };
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -229,6 +229,19 @@ pub async fn get_folder_tree(state: State<'_, AppState>, path: &str) -> Result<F
     state
         .gallery
         .get_folder_tree(path)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn refresh_folder_stats(
+    state: State<'_, AppState>,
+    root_path: String,
+    folder_path: String,
+) -> Result<FolderStats, String> {
+    state
+        .gallery
+        .refresh_folder_stats(&root_path, &folder_path)
         .await
         .map_err(|e| e.to_string())
 }
