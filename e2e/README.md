@@ -60,6 +60,19 @@ python3 e2e/fixtures/fetch.py --cache e2e/fixtures/cache --sets e2e/fixtures/set
 
 Wikimedia answers `429` if downloads are parallel. The fetcher retries with a delay. A re-run after a 429 continues from the cache.
 
+### Synthetic canonical fixtures (no network)
+
+For fast, deterministic local checks, generate 34 small synthetic 16×16 PNGs (burst, mist, portrait, and nested groups) with a `manifest.json` recording each file's size, SHA-256, and `mtime`:
+
+```bash
+node e2e/fixtures/generate-canonical.mjs [--out <dir>] [--scale <0.25..4>] [--force]
+
+# Verify an existing tree against its manifest without writing anything
+node e2e/fixtures/generate-canonical.mjs --check
+```
+
+`--out` defaults to `e2e/fixtures/canonical`, which is gitignored. Re-running without `--force` skips files that already match their expected size and SHA-256. This generator never uses the network; `e2e/fixtures/fetch.py` above remains the real-photo performance-benchmark fixture script.
+
 ## Run
 
 From the repo root, after binaries exist:

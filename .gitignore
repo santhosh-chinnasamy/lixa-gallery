@@ -57,6 +57,7 @@ site/dist
 # Downloaded images stay out of git. The fetch script rebuilds them.
 /e2e/fixtures/cache/
 /e2e/fixtures/sets/
+/e2e/fixtures/canonical/
 /e2e/out/
 /e2e/node_modules/
 **/__pycache__/
