@@ -135,6 +135,45 @@ pub fn scrub_paths(text: &str, home_dir: Option<&str>) -> String {
     redact_absolute_paths(&without_home)
 }
 
+/// Redact media-server session tokens in `/m/<token>/...` paths.
+///
+/// A token is 32 or more ASCII hex characters terminated by `/`, end of string,
+/// or a non-alphanumeric delimiter. Shorter or ordinary paths are left as-is.
+pub fn scrub_media_tokens(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut result = String::with_capacity(text.len());
+    let mut i = 0;
+
+    while i < bytes.len() {
+        if bytes[i..].starts_with(b"/m/") {
+            let hex_start = i + 3;
+            let mut j = hex_start;
+            while j < bytes.len() && bytes[j].is_ascii_hexdigit() {
+                j += 1;
+            }
+            let hex_len = j - hex_start;
+            let boundary = match text[j..].chars().next() {
+                None => true,
+                Some(c) => c == '/' || !c.is_alphanumeric(),
+            };
+            if hex_len >= 32 && boundary {
+                result.push_str("/m/<token>");
+                i = j;
+                continue;
+            }
+            result.push_str("/m/");
+            i = hex_start;
+            continue;
+        }
+
+        let ch = text[i..].chars().next().expect("valid utf-8 boundary");
+        result.push(ch);
+        i += ch.len_utf8();
+    }
+
+    result
+}
+
 fn replace_home_dir(text: &str, home: &str) -> String {
     // A trailing separator would otherwise hide the separator that follows
     // the home directory in the text (for example `/home/alice/`).
@@ -354,22 +393,36 @@ pub fn get_ring_buffer() -> Option<Arc<Mutex<LogRingBuffer>>> {
 /// Return the most recent `max_lines` lines from the in-memory ring buffer.
 ///
 /// When `scrub` is true each line is passed through [`scrub_paths`] with the
-/// given `home_dir`; when false lines are returned exactly as logged.
+/// given `home_dir`; when false paths are returned as logged. Media-server
+/// session tokens are always scrubbed, regardless of `scrub`.
 pub fn recent_log_lines(max_lines: usize, scrub: bool, home_dir: Option<&str>) -> Vec<String> {
     if max_lines == 0 {
         return Vec::new();
     }
-    let entries = get_ring_buffer()
-        .map(|buffer| snapshot_buffer(&buffer))
-        .unwrap_or_default();
+    let Some(buffer) = get_ring_buffer() else {
+        return Vec::new();
+    };
+    recent_log_lines_from(&buffer, max_lines, scrub, home_dir)
+}
+
+fn recent_log_lines_from(
+    buffer: &Arc<Mutex<LogRingBuffer>>,
+    max_lines: usize,
+    scrub: bool,
+    home_dir: Option<&str>,
+) -> Vec<String> {
+    if max_lines == 0 {
+        return Vec::new();
+    }
+    let entries = snapshot_buffer(buffer);
     let start = entries.len().saturating_sub(max_lines);
     let tail = &entries[start..];
     if scrub {
         tail.iter()
-            .map(|line| scrub_paths(line, home_dir))
+            .map(|line| scrub_media_tokens(&scrub_paths(line, home_dir)))
             .collect()
     } else {
-        tail.to_vec()
+        tail.iter().map(|line| scrub_media_tokens(line)).collect()
     }
 }
 
@@ -697,5 +750,46 @@ mod tests {
     fn test_recent_log_lines_zero_is_empty() {
         assert!(recent_log_lines(0, true, Some("/home/alice")).is_empty());
         assert!(recent_log_lines(0, false, None).is_empty());
+    }
+
+    #[test]
+    fn test_scrub_media_tokens_redacts_tokens() {
+        let token = "a1".repeat(32);
+        assert_eq!(
+            scrub_media_tokens(&format!("GET /m/{token}/asset?p=x")),
+            "GET /m/<token>/asset?p=x"
+        );
+        assert_eq!(
+            scrub_media_tokens(&format!("tail /m/{token}")),
+            "tail /m/<token>"
+        );
+        let upper = "AB".repeat(32);
+        assert_eq!(
+            scrub_media_tokens(&format!("/m/{upper}/thumb")),
+            "/m/<token>/thumb"
+        );
+        // Exactly 32 hex chars is a token too.
+        let min_token = "0123456789abcdef0123456789abcdef";
+        assert_eq!(
+            scrub_media_tokens(&format!("/m/{min_token}/preview")),
+            "/m/<token>/preview"
+        );
+        assert_eq!(scrub_media_tokens("/m/abc/foo"), "/m/abc/foo");
+        assert_eq!(scrub_media_tokens("/m/123/foo"), "/m/123/foo");
+        assert_eq!(scrub_media_tokens("/m/abc"), "/m/abc");
+    }
+
+    #[test]
+    fn test_recent_log_lines_always_scrubs_media_tokens() {
+        let token = "deadbeef".repeat(8);
+        let buffer = Arc::new(Mutex::new(LogRingBuffer::new(100_000, 100)));
+        buffer
+            .lock()
+            .unwrap()
+            .push(format!("request /m/{token}/asset?p=x"));
+
+        let lines = recent_log_lines_from(&buffer, 10, false, None);
+        assert!(lines.iter().any(|line| line.contains("/m/<token>/asset")));
+        assert!(lines.iter().all(|line| !line.contains(&token)));
     }
 }

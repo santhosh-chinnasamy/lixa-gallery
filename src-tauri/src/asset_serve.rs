@@ -136,7 +136,7 @@ pub fn parse_range(header: &str, len: u64) -> Option<Result<(u64, u64), ()>> {
     Some(Ok((start, end.min(len - 1))))
 }
 
-fn etag(len: u64, modified: Option<std::time::SystemTime>) -> String {
+pub fn etag_for(len: u64, modified: Option<std::time::SystemTime>) -> String {
     let stamp = modified
         .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|duration| duration.as_millis())
@@ -166,7 +166,7 @@ pub fn serve_file(path: &Path, request_headers: &HeaderMap) -> Response<Vec<u8>>
     let modified = std::fs::metadata(path)
         .ok()
         .and_then(|meta| meta.modified().ok());
-    let tag = etag(data.len() as u64, modified);
+    let tag = etag_for(data.len() as u64, modified);
 
     if let Some(inm) = request_headers
         .get(header::IF_NONE_MATCH)
