@@ -160,6 +160,41 @@ let
       mainProgram = "stitch";
     };
   };
+
+  # Shared commitlint lookup for the devenv git-hooks below. Prefers this
+  # worktree's node_modules, then the main checkout's (via git-common-dir)
+  # so linked worktrees without their own node_modules still enforce
+  # .commitlintrc.json; otherwise fails loudly instead of bypassing.
+  commitlintLookup = ''
+    export PATH="${
+      pkgs.lib.makeBinPath [
+        pkgs.nodejs_24
+        pkgs.git
+        pkgs.coreutils
+      ]
+    }:$PATH"
+    bin=""
+    if [ -x "$PWD/node_modules/.bin/commitlint" ]; then
+      bin="$PWD/node_modules/.bin/commitlint"
+    elif [ -x "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/node_modules/.bin/commitlint" ]; then
+      bin="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/node_modules/.bin/commitlint"
+    else
+      echo "commitlint not found; run yarn install" >&2
+      exit 1
+    fi
+  '';
+
+  commitlintMsg = pkgs.writeShellScript "commitlint-msg" ''
+    ${commitlintLookup}
+    "$bin" --edit "$1"
+  '';
+
+  commitlintPush = pkgs.writeShellScript "commitlint-push" ''
+    if git rev-parse --verify origin/main >/dev/null 2>&1; then
+      ${commitlintLookup}
+      "$bin" --from origin/main
+    fi
+  '';
 in
 {
   # Language toolchains
@@ -209,6 +244,27 @@ in
     build-frontend.exec = "yarn build";
     dev-tauri.exec = "cargo tauri dev";
     build-tauri.exec = "cargo tauri build";
+  };
+
+  # Mirrors .husky/commit-msg and .husky/pre-push for devenv users.
+  # Keep .husky/ and package.json untouched for non-devenv contributors.
+  git-hooks.hooks = {
+    commitlint-msg = {
+      enable = true;
+      name = "commitlint (commit-msg)";
+      entry = "${commitlintMsg}";
+      language = "system";
+      stages = [ "commit-msg" ];
+    };
+    commitlint-push = {
+      enable = true;
+      name = "commitlint (pre-push)";
+      entry = "${commitlintPush}";
+      language = "system";
+      pass_filenames = false;
+      always_run = true;
+      stages = [ "pre-push" ];
+    };
   };
 
   enterShell = ''

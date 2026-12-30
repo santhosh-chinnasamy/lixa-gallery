@@ -77,7 +77,7 @@ This document provides context, technical details, and guidelines for AI assista
 
 - **Branch protection**: `main` requires pull requests (`GH013`); never push directly to `main`.
 - **Conventional Commits**: CI enforces `@commitlint` on commits and PR titles (`@commitlint/config-conventional`): header <= 100 chars, blank line before body and before footers (`Relates to #…`, `Closes #…`, `Co-authored-by: …`), **wrap body and footer lines at <= 72 chars** (hard cap 100 chars — never pass long single-line `-m` paragraphs).
-- **Local commitlint check**: fresh worktrees / non-direnv shells may skip `.husky/` hooks (or lack `core.hooksPath`), so run `direnv exec . yarn commitlint --from origin/main` before pushing.
+- **Local commitlint check**: `.husky/` stays active for non-devenv contributors, while `devenv` users get matching `commit-msg` and `pre-push` `commitlint` hooks via `git-hooks.hooks` in `devenv.nix`; fresh worktrees / non-direnv shells may skip hooks (or lack `core.hooksPath`), so `direnv exec . yarn commitlint --from origin/main` remains available when hooks are skipped before pushing.
 - **Verify CI after pushing**: check `gh pr checks <pr>` after opening or force-pushing a PR instead of assuming local checks match CI.
 - **Rebase over merge**: Prefer `git rebase origin/main` (or `git merge --ff-only` when local `main` is a direct ancestor) to keep history linear.
 - **Contributor PRs**: Check `maintainerCanModify`, preserve the original commit author when rebasing/fixing, push with `--force-with-lease`, and preview review comments before posting.
