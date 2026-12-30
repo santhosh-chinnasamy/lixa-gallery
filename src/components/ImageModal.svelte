@@ -19,10 +19,13 @@
   import type { CullAction, CullFlag } from '../lib/cull';
   import {
     isTextEntry,
+    labelFromKeyEvent,
+    ratingFromKeyEvent,
     setShortcutLayer,
     shortcutHelpOpen,
     shortcutMatches,
   } from '$lib/shortcuts';
+  import { labelSwatchClass, photoMarks } from '../stores/photoMarksStore';
   import {
     formatLabel,
     immediateViewerSrc,
@@ -49,7 +52,7 @@
   import ImageModalControls from './ImageModalControls.svelte';
   import SlideshowModal from './SlideshowModal.svelte';
   import { page } from '$app/state';
-  import type { PhotoMetadata } from '../types/photo';
+  import type { ColorLabel, PhotoMetadata } from '../types/photo';
   import { t } from '$lib/i18n';
 
   // Props using Svelte 5 props rune
@@ -87,6 +90,9 @@
     selectedImage
       ? ($cullFlags.get(selectedImage.path) ?? 'unflagged')
       : 'unflagged',
+  );
+  const currentMarks = $derived(
+    selectedImage ? $photoMarks.get(selectedImage.path) : undefined,
   );
   const fileName = $derived(selectedImage?.metadata.name);
   let unreadableReason = $derived(
@@ -130,6 +136,11 @@
     kind: 'pick' | 'reject' | 'unflag';
   } | null>(null);
   let markFeedbackTimeout: ReturnType<typeof setTimeout> | undefined;
+  let marksFeedback = $state<{
+    text: string;
+    label: ColorLabel | null;
+  } | null>(null);
+  let marksFeedbackTimeout: ReturnType<typeof setTimeout> | undefined;
 
   let imageEl = $state<HTMLImageElement | null>(null);
   let containerEl = $state<HTMLDivElement | null>(null);
@@ -188,8 +199,32 @@
     }, 550);
   }
 
+  function labelName(label: ColorLabel): string {
+    switch (label) {
+      case 'red':
+        return t('marks.labelRed');
+      case 'yellow':
+        return t('marks.labelYellow');
+      case 'green':
+        return t('marks.labelGreen');
+      case 'blue':
+        return t('marks.labelBlue');
+      case 'purple':
+        return t('marks.labelPurple');
+    }
+  }
+
+  function showMarksFeedback(text: string, label: ColorLabel | null = null) {
+    if (marksFeedbackTimeout) clearTimeout(marksFeedbackTimeout);
+    marksFeedback = { text, label };
+    marksFeedbackTimeout = setTimeout(() => {
+      marksFeedback = null;
+    }, 550);
+  }
+
   onDestroy(() => {
     if (markFeedbackTimeout) clearTimeout(markFeedbackTimeout);
+    if (marksFeedbackTimeout) clearTimeout(marksFeedbackTimeout);
   });
 
   function mark(action: CullAction, advance: boolean) {
@@ -252,6 +287,29 @@
       event.preventDefault();
       event.stopPropagation();
       toggleZoomOneToOne();
+      return;
+    }
+    const rating = ratingFromKeyEvent(event);
+    if (rating !== null) {
+      event.preventDefault();
+      event.stopPropagation();
+      void photoMarks.setRating(selectedImage.path, rating);
+      showMarksFeedback(
+        rating === 0 ? 'Rating cleared' : t('marks.rating', { count: rating }),
+      );
+      return;
+    }
+    const label = labelFromKeyEvent(event);
+    if (label) {
+      event.preventDefault();
+      event.stopPropagation();
+      const currentLabel = $photoMarks.get(selectedImage.path)?.label ?? null;
+      const clearing = currentLabel === label;
+      void photoMarks.toggleLabel(selectedImage.path, label);
+      showMarksFeedback(
+        clearing ? 'Label cleared' : labelName(label),
+        clearing ? null : label,
+      );
       return;
     }
 
@@ -1046,6 +1104,26 @@
           </div>
         {/if}
 
+        {#if marksFeedback}
+          <div
+            class="pointer-events-none absolute inset-0 z-30 flex items-center justify-center"
+            in:fade={{ duration: 120 }}
+            out:fade={{ duration: 180 }}
+          >
+            <div
+              class="flex items-center gap-2 rounded-md border border-border bg-card/95 px-4 py-2 text-sm font-medium text-[var(--lx-fg)]"
+            >
+              {#if marksFeedback.label}
+                <span
+                  class={`h-2.5 w-2.5 rounded-full ${labelSwatchClass(marksFeedback.label)}`}
+                  aria-hidden="true"
+                ></span>
+              {/if}
+              <span>{marksFeedback.text}</span>
+            </div>
+          </div>
+        {/if}
+
         <!-- Info Panel Overlay -->
         <div
           class={`absolute bottom-0 right-0 top-0 z-30 w-72 transform overflow-y-auto border-l border-border bg-[var(--lx-bg-chrome)] p-6 text-sm text-[var(--lx-fg)] transition-transform duration-300 ease-in-out ${
@@ -1253,6 +1331,8 @@
           onTogglePick={togglePick}
           onToggleReject={toggleReject}
           onUnflag={() => mark('unflag', true)}
+          rating={currentMarks?.rating ?? 0}
+          colorLabel={currentMarks?.label ?? null}
           {showInfo}
           onToggleInfo={toggleInfo}
           onStartSlideshow={() => (isSlideshowOpen = true)}

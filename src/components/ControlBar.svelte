@@ -22,6 +22,12 @@
     type SortOption,
     type CullFilter,
   } from '../stores/galleryStore';
+  import {
+    labelFilter,
+    labelSwatchClass,
+    minRatingFilter,
+  } from '../stores/photoMarksStore';
+  import type { ColorLabel } from '../types/photo';
   import { loadPhotos } from './common/ImageOperations';
   import Play from '@lucide/svelte/icons/play';
   import { t, tp } from '$lib/i18n';
@@ -50,6 +56,16 @@
     { value: 'date', label: t('toolbar.sortDate') },
     { value: 'size', label: t('toolbar.sortSize') },
   ];
+
+  const labelOptions: { value: ColorLabel; label: string }[] = [
+    { value: 'red', label: t('marks.labelRed') },
+    { value: 'yellow', label: t('marks.labelYellow') },
+    { value: 'green', label: t('marks.labelGreen') },
+    { value: 'blue', label: t('marks.labelBlue') },
+    { value: 'purple', label: t('marks.labelPurple') },
+  ];
+
+  const ratingOptions = [0, 1, 2, 3, 4, 5];
 
   let selectedSortOption = $derived(
     sortOptions.find((opt) => opt.value === $sortBy) || sortOptions[0],
@@ -305,6 +321,76 @@
               >
                 {t('toolbar.fit')}
               </button>
+            </div>
+          </div>
+
+          <div class="space-y-1.5">
+            <Label class="text-xs font-medium"
+              >{t('toolbar.ratingFilter')}</Label
+            >
+            <div
+              class="flex h-8 items-center rounded-md border bg-muted/40 p-0.5"
+              role="group"
+              aria-label={t('toolbar.ratingFilter')}
+            >
+              {#each ratingOptions as value (value)}
+                <button
+                  type="button"
+                  class={`h-full flex-1 rounded px-2 text-xs font-medium transition-colors ${
+                    $minRatingFilter === value
+                      ? 'shadow-xs bg-background text-foreground'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                  aria-pressed={$minRatingFilter === value}
+                  onclick={() => minRatingFilter.set(value)}
+                >
+                  {value === 0
+                    ? t('toolbar.ratingAll')
+                    : t('toolbar.ratingStars', { count: value })}
+                </button>
+              {/each}
+            </div>
+          </div>
+
+          <div class="space-y-1.5">
+            <Label class="text-xs font-medium">{t('toolbar.labelFilter')}</Label
+            >
+            <div
+              class="flex items-center gap-1.5"
+              role="group"
+              aria-label={t('toolbar.labelFilter')}
+            >
+              <button
+                type="button"
+                class={`h-8 rounded px-2 text-xs font-medium transition-colors ${
+                  $labelFilter === 'all'
+                    ? 'bg-primary/10 text-primary'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+                aria-pressed={$labelFilter === 'all'}
+                onclick={() => labelFilter.set('all')}
+              >
+                {t('toolbar.labelAll')}
+              </button>
+              {#each labelOptions as option (option.value)}
+                <button
+                  type="button"
+                  class={`flex h-8 w-8 items-center justify-center rounded-md border transition-colors ${
+                    $labelFilter === option.value
+                      ? 'border-primary/30 bg-primary/10'
+                      : 'bg-background hover:bg-muted/60'
+                  }`}
+                  aria-pressed={$labelFilter === option.value}
+                  aria-label={option.label}
+                  title={option.label}
+                  onclick={() => labelFilter.set(option.value)}
+                >
+                  <span
+                    class={`h-2.5 w-2.5 rounded-full ${labelSwatchClass(option.value)}`}
+                    aria-hidden="true"
+                  ></span>
+                </button>
+              {/each}
             </div>
           </div>
 

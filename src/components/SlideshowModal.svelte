@@ -17,10 +17,13 @@
   import type { CullAction, CullFlag } from '../lib/cull';
   import {
     isTextEntry,
+    labelFromKeyEvent,
+    ratingFromKeyEvent,
     setShortcutLayer,
     shortcutHelpOpen,
     shortcutMatches,
   } from '$lib/shortcuts';
+  import { labelSwatchClass, photoMarks } from '../stores/photoMarksStore';
   import Flag from '@lucide/svelte/icons/flag';
   import Undo2 from '@lucide/svelte/icons/undo-2';
   import Play from '@lucide/svelte/icons/play';
@@ -35,9 +38,10 @@
   import X from '@lucide/svelte/icons/x';
   import ChevronLeft from '@lucide/svelte/icons/chevron-left';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
+  import Star from '@lucide/svelte/icons/star';
   import { warn as logWarn } from '$lib/logger';
   import { LruCache, VIEWER_PRELOAD_LIMIT } from '$lib/lruCache';
-  import type { PhotoMetadata } from '../types/photo';
+  import type { ColorLabel, PhotoMetadata } from '../types/photo';
   import { t } from '$lib/i18n';
 
   let {
@@ -105,11 +109,19 @@
       : 'unflagged',
   );
   const isPicked = $derived(cullFlag === 'picked');
+  const currentMarks = $derived(
+    currentPhoto ? $photoMarks.get(currentPhoto.path) : undefined,
+  );
   let markFeedback = $state<{
     label: 'Picked' | 'Rejected' | 'Unflagged';
     kind: 'pick' | 'reject' | 'unflag';
   } | null>(null);
   let markFeedbackTimeout: ReturnType<typeof setTimeout> | null = null;
+  let marksFeedback = $state<{
+    text: string;
+    label: ColorLabel | null;
+  } | null>(null);
+  let marksFeedbackTimeout: ReturnType<typeof setTimeout> | null = null;
 
   function showMarkFeedback(action: CullAction) {
     if (markFeedbackTimeout) clearTimeout(markFeedbackTimeout);
@@ -121,6 +133,29 @@
           : { label: 'Unflagged', kind: 'unflag' };
     markFeedbackTimeout = setTimeout(() => {
       markFeedback = null;
+    }, 550);
+  }
+
+  function labelName(label: ColorLabel): string {
+    switch (label) {
+      case 'red':
+        return t('marks.labelRed');
+      case 'yellow':
+        return t('marks.labelYellow');
+      case 'green':
+        return t('marks.labelGreen');
+      case 'blue':
+        return t('marks.labelBlue');
+      case 'purple':
+        return t('marks.labelPurple');
+    }
+  }
+
+  function showMarksFeedback(text: string, label: ColorLabel | null = null) {
+    if (marksFeedbackTimeout) clearTimeout(marksFeedbackTimeout);
+    marksFeedback = { text, label };
+    marksFeedbackTimeout = setTimeout(() => {
+      marksFeedback = null;
     }, 550);
   }
 
@@ -525,6 +560,29 @@
       mark('unflag', true);
       return;
     }
+    const rating = ratingFromKeyEvent(event);
+    if (rating !== null && currentPhoto) {
+      event.preventDefault();
+      event.stopPropagation();
+      void photoMarks.setRating(currentPhoto.path, rating);
+      showMarksFeedback(
+        rating === 0 ? 'Rating cleared' : t('marks.rating', { count: rating }),
+      );
+      return;
+    }
+    const label = labelFromKeyEvent(event);
+    if (label && currentPhoto) {
+      event.preventDefault();
+      event.stopPropagation();
+      const currentLabel = $photoMarks.get(currentPhoto.path)?.label ?? null;
+      const clearing = currentLabel === label;
+      void photoMarks.toggleLabel(currentPhoto.path, label);
+      showMarksFeedback(
+        clearing ? 'Label cleared' : labelName(label),
+        clearing ? null : label,
+      );
+      return;
+    }
     if (shortcutMatches(event, 'shuffle')) {
       event.preventDefault();
       event.stopPropagation();
@@ -610,7 +668,12 @@
           clearTimeout(markFeedbackTimeout);
           markFeedbackTimeout = null;
         }
+        if (marksFeedbackTimeout) {
+          clearTimeout(marksFeedbackTimeout);
+          marksFeedbackTimeout = null;
+        }
         markFeedback = null;
+        marksFeedback = null;
         preloadedImages.clear();
         progress = 0;
         elapsedBeforePause = 0;
@@ -624,6 +687,7 @@
     if (hudTimeoutRef) clearTimeout(hudTimeoutRef);
     if (loadSafetyTimeout) clearTimeout(loadSafetyTimeout);
     if (markFeedbackTimeout) clearTimeout(markFeedbackTimeout);
+    if (marksFeedbackTimeout) clearTimeout(marksFeedbackTimeout);
     preloadedImages.clear();
   });
 
@@ -764,6 +828,23 @@
         </div>
       {/if}
 
+      {#if (currentMarks?.rating ?? 0) > 0 || currentMarks?.label}
+        <div
+          class="pointer-events-none absolute left-4 top-[6.25rem] z-20 flex items-center gap-1 rounded bg-black/65 px-1.5 py-0.5 text-[10px] font-medium text-white backdrop-blur-sm sm:left-6 sm:top-[6.5rem]"
+        >
+          {#if currentMarks?.label}
+            <span
+              class={`h-2 w-2 rounded-full ${labelSwatchClass(currentMarks.label)}`}
+              aria-hidden="true"
+            ></span>
+          {/if}
+          {#if (currentMarks?.rating ?? 0) > 0}
+            <Star size={10} class="fill-current" aria-hidden="true" />
+            <span class="tabular-nums">{currentMarks?.rating}</span>
+          {/if}
+        </div>
+      {/if}
+
       {#if markFeedback}
         <div
           class="pointer-events-none absolute inset-0 z-30 flex items-center justify-center"
@@ -785,6 +866,26 @@
             {:else}
               <span>{markFeedback.label}</span>
             {/if}
+          </div>
+        </div>
+      {/if}
+
+      {#if marksFeedback}
+        <div
+          class="pointer-events-none absolute inset-0 z-30 flex items-center justify-center"
+          in:fade={{ duration: 120 }}
+          out:fade={{ duration: 180 }}
+        >
+          <div
+            class="flex items-center gap-2 rounded-md border border-border bg-card/95 px-4 py-2 text-sm font-medium text-[var(--lx-fg)]"
+          >
+            {#if marksFeedback.label}
+              <span
+                class={`h-2.5 w-2.5 rounded-full ${labelSwatchClass(marksFeedback.label)}`}
+                aria-hidden="true"
+              ></span>
+            {/if}
+            <span>{marksFeedback.text}</span>
           </div>
         </div>
       {/if}
