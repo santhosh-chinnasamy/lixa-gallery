@@ -50,6 +50,7 @@
   "file.other": "{count} files",
   "folder.one": "{count} folder",
   "folder.other": "{count} folders",
+  "grid.unreadable": "Unreadable file",
   "home.openFolderHint": "Open a shoot folder to start culling (O).",
   "home.recentSessions": "Recent Sessions",
   "home.resumeProgress": "{progress} · Resume",
@@ -167,6 +168,8 @@
   "toolbar.thumbnailFraming": "Thumbnail framing",
   "toolbar.thumbnailSize": "Thumbnail Size",
   "toolbar.viewOptions": "View options",
+  "unreadableCount.one": "{count} unreadable",
+  "unreadableCount.other": "{count} unreadable",
   "viewer.closeInfoPanel": "Close info panel",
   "viewer.closeViewer": "Close viewer (Esc)",
   "viewer.failedToLoadImage": "Failed to load image",
@@ -189,6 +192,7 @@
   "viewer.unflagPick": "Unflag pick (P)",
   "viewer.unflagReject": "Unflag reject (X)",
   "viewer.unflagged": "Unflagged",
+  "viewer.unreadableImage": "Unreadable file",
   "viewer.zoomIn": "Zoom in (Ctrl +)",
   "viewer.zoomOut": "Zoom out (Ctrl -)"
 }

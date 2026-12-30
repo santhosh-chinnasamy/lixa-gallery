@@ -29,6 +29,14 @@
     return count;
   });
 
+  const unreadable = $derived.by(() => {
+    let count = 0;
+    for (const photo of $photos) {
+      if (photo.unreadable_reason?.trim()) count++;
+    }
+    return count;
+  });
+
   async function handleCopyPath() {
     const path = $currentFolder;
     if (!path) return;
@@ -71,7 +79,12 @@
       picked,
       'pickedCount.one',
       'pickedCount.other',
-    )} · {tp(rejected, 'rejectedCount.one', 'rejectedCount.other')} · {t(
+    )} · {tp(
+      rejected,
+      'rejectedCount.one',
+      'rejectedCount.other',
+    )}{#if unreadable > 0}
+      · {tp(unreadable, 'unreadableCount.one', 'unreadableCount.other')}{/if} · {t(
       'statusBar.advance',
     )}
     {$autoAdvance ? t('statusBar.on') : t('statusBar.off')}

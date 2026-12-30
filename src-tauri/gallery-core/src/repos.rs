@@ -18,6 +18,7 @@ pub trait PhotoRepository: Send + Sync {
     async fn get_cached_photos_for_path(&self, prefix: &str) -> Result<Vec<CachedPhotoRecord>>;
     async fn get_photos_by_paths(&self, paths: &[String]) -> Result<Vec<PhotoMetadata>>;
     async fn batch_insert_photos(&self, photos: &[PhotoMetadata]) -> Result<()>;
+    async fn list_unreadable_photos(&self) -> Result<Vec<(String, String)>>;
 }
 
 #[async_trait]

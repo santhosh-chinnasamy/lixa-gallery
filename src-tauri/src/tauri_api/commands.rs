@@ -262,7 +262,10 @@ pub fn get_log_dir(app_handle: AppHandle) -> Result<String, String> {
 /// explicitly asks to include file paths, log lines are scrubbed: the home
 /// directory becomes `~` and other absolute paths become `<path>`.
 #[tauri::command]
-pub fn build_diagnostic_report(include_paths: Option<bool>) -> Result<String, String> {
+pub async fn build_diagnostic_report(
+    state: State<'_, AppState>,
+    include_paths: Option<bool>,
+) -> Result<String, String> {
     let include_paths = include_paths.unwrap_or(false);
     let home_dir = dirs::home_dir().map(|path| path.to_string_lossy().into_owned());
     let lines = crate::logging::recent_log_lines(120, !include_paths, home_dir.as_deref());
@@ -289,6 +292,24 @@ pub fn build_diagnostic_report(include_paths: Option<bool>) -> Result<String, St
             report.push_str(line);
             report.push('\n');
         }
+    }
+    report.push_str("\nUnreadable files:\n");
+    match state.gallery.list_unreadable_photos().await {
+        Ok(unreadable) if unreadable.is_empty() => report.push_str("(none)\n"),
+        Ok(unreadable) => {
+            for (path, reason) in unreadable {
+                let (display_path, display_reason) = if include_paths {
+                    (path, reason)
+                } else {
+                    (
+                        crate::logging::scrub_paths(&path, home_dir.as_deref()),
+                        crate::logging::scrub_paths(&reason, home_dir.as_deref()),
+                    )
+                };
+                report.push_str(&format!("- {display_path}: {display_reason}\n"));
+            }
+        }
+        Err(err) => report.push_str(&format!("(unavailable: {err})\n")),
     }
     Ok(report)
 }
