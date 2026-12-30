@@ -1,10 +1,12 @@
 use gallery_core::events::EventHub;
-use gallery_core::formats::group_raw_jpeg_pairs;
+use gallery_core::formats::{
+    extension, group_raw_jpeg_pairs, is_heic_path, is_jpeg_extension, is_raw_path,
+};
 use gallery_core::fs::{collision_key, is_cross_device, uniquified_file_name, FileSystem};
 use gallery_core::models::{
-    ColorLabel, CullFlag, ExportFailure, ExportOptions, ExportReport, Favourite,
-    FavouriteFolderGroup, FileMetadata, GalleryError, PhotoCullState, PhotoMarks, PhotoMetadata,
-    Result, Workspace,
+    ColorLabel, CullFlag, ExportFailure, ExportFileType, ExportOptions, ExportPreset, ExportReport,
+    Favourite, FavouriteFolderGroup, FileMetadata, GalleryError, PhotoCullState, PhotoMarks,
+    PhotoMetadata, Result, Workspace,
 };
 use gallery_core::repos::{
     CullFlagRepository, FavouriteRepository, PhotoMarksRepository, PhotoRepository,
@@ -102,10 +104,12 @@ impl FavouriteService {
 
         // Expand RAW+JPEG pairs up front so `total` and per-file failures match
         // the files that will actually be written.
-        let mut jobs: Vec<(String, PathBuf)> = Vec::new();
+        let mut jobs: Vec<(String, PathBuf, bool)> = Vec::new();
         for file_path in &file_paths {
-            for target in self.export_targets(file_path).await {
-                jobs.push((file_path.clone(), target));
+            let targets = self.export_targets(file_path, options.file_type).await;
+            let primary_in_targets = targets.iter().any(|target| target == Path::new(file_path));
+            for target in targets {
+                jobs.push((file_path.clone(), target, primary_in_targets));
             }
         }
 
@@ -116,41 +120,78 @@ impl FavouriteService {
         let mut counter = 0u32;
         let move_files = options.mode == "move";
         let mut taken_by_dir: HashMap<PathBuf, HashSet<String>> = HashMap::new();
-        let mut cleared_favourites: HashSet<String> = HashSet::new();
+        let mut handled_moved: HashSet<String> = HashSet::new();
 
-        for (favourite_path, file) in jobs {
+        for (favourite_path, file, primary_in_targets) in jobs {
             if cancel.load(Ordering::SeqCst) {
                 report.cancelled = true;
                 break;
             }
 
             let file_path = file.to_string_lossy().into_owned();
-            match self
-                .export_one(&file, &options, move_files, &mut taken_by_dir)
+            let placed = match self
+                .export_one(
+                    &file,
+                    &favourite_path,
+                    &options,
+                    move_files,
+                    &mut taken_by_dir,
+                )
                 .await
             {
-                Ok(Placed::Skipped) => report.skipped += 1,
-                Ok(placed) => {
-                    if placed == Placed::Renamed {
-                        report.renamed += 1;
+                Ok(PlacedResult::Skipped) => {
+                    report.skipped += 1;
+                    None
+                }
+                Ok(PlacedResult::Copied(dest)) => Some((dest, false)),
+                Ok(PlacedResult::Renamed(dest)) => Some((dest, true)),
+                Err(err) => {
+                    push_failure(&mut report, &file_path, failure_reason(&err));
+                    None
+                }
+            };
+
+            if let Some((dest, renamed)) = placed {
+                if renamed {
+                    report.renamed += 1;
+                } else {
+                    report.copied += 1;
+                }
+                record_placed_file(&mut report, &file, &dest, &options.destination);
+
+                if move_files {
+                    let should_handle = if options.clear_flag_after_move {
+                        true
                     } else {
-                        report.copied += 1;
-                    }
-                    if move_files && cleared_favourites.insert(favourite_path.clone()) {
-                        // The pick pointed at the primary. Drop it once either
-                        // half of a pair has been moved.
-                        if let Err(err) = self.remove_favourite(favourite_path.clone()).await {
+                        // Wait for the primary pick to land, unless the file
+                        // type filter removed it from this job (for example
+                        // RawOnly on a JPEG+RAW pair).
+                        file == Path::new(&favourite_path) || !primary_in_targets
+                    };
+                    if should_handle && handled_moved.insert(favourite_path.clone()) {
+                        if options.clear_flag_after_move {
+                            if let Err(err) = self.remove_favourite(favourite_path.clone()).await {
+                                push_failure(
+                                    &mut report,
+                                    &favourite_path,
+                                    format!(
+                                        "the file was moved, but it could not be cleared from favourites: {err}"
+                                    ),
+                                );
+                            }
+                        } else if let Err(err) =
+                            self.relocate_after_move(&favourite_path, &dest).await
+                        {
                             push_failure(
                                 &mut report,
                                 &favourite_path,
                                 format!(
-                                    "the file was moved, but it could not be cleared from favourites: {err}"
+                                    "the file was moved, but its flag or marks could not be relocated: {err}"
                                 ),
                             );
                         }
                     }
                 }
-                Err(err) => push_failure(&mut report, &file_path, failure_reason(&err)),
             }
 
             counter += 1;
@@ -162,65 +203,92 @@ impl FavouriteService {
         Ok(report)
     }
 
-    /// The picked file plus its RAW or JPEG sibling, when the directory has one.
-    async fn export_targets(&self, path: &str) -> Vec<PathBuf> {
+    /// The picked file plus its RAW or JPEG sibling, when the directory has one,
+    /// filtered to the requested `file_type`.
+    async fn export_targets(&self, path: &str, file_type: ExportFileType) -> Vec<PathBuf> {
         let primary = PathBuf::from(path);
         let mut targets = vec![primary.clone()];
-        let Some(parent) = primary.parent() else {
-            return targets;
-        };
-        let Ok(files) = self.fs.list_images_in_dir(parent).await else {
-            return targets;
-        };
-        let Some(group) = group_raw_jpeg_pairs(files)
-            .into_iter()
-            .find(|group| group.primary == primary || group.sidecar.as_ref() == Some(&primary))
-        else {
-            return targets;
-        };
-        if group.primary != primary {
-            targets.push(group.primary);
-        }
-        if let Some(sidecar) = group.sidecar {
-            if sidecar != primary {
-                targets.push(sidecar);
+        if let Some(parent) = primary.parent() {
+            if let Ok(files) = self.fs.list_images_in_dir(parent).await {
+                if let Some(group) = group_raw_jpeg_pairs(files).into_iter().find(|group| {
+                    group.primary == primary || group.sidecar.as_ref() == Some(&primary)
+                }) {
+                    if group.primary != primary {
+                        targets.push(group.primary);
+                    }
+                    if let Some(sidecar) = group.sidecar {
+                        if sidecar != primary {
+                            targets.push(sidecar);
+                        }
+                    }
+                }
             }
         }
+        targets.retain(|target| match file_type {
+            ExportFileType::RawAndJpeg => true,
+            ExportFileType::JpegOnly => is_jpeg_extension(&extension(target)),
+            ExportFileType::RawOnly => is_raw_path(target),
+            ExportFileType::HeicOnly => is_heic_path(target),
+        });
         targets
     }
 
     async fn export_one(
         &self,
         file: &Path,
+        favourite_path: &str,
         options: &ExportOptions,
         move_files: bool,
         taken_by_dir: &mut HashMap<PathBuf, HashSet<String>>,
-    ) -> Result<Placed> {
+    ) -> Result<PlacedResult> {
         let name = file
             .file_name()
             .ok_or_else(|| GalleryError::InvalidPath(file.to_string_lossy().into_owned()))?;
 
-        let destination_dir = if options.preserve_folder_structure {
-            let folder_name = file
-                .parent()
-                .and_then(|p| p.file_name())
-                .and_then(|s| s.to_str())
-                .unwrap_or("photos");
-            let sub_dir = PathBuf::from(&options.destination).join(folder_name);
-            self.fs.create_dir_all(&sub_dir).await?;
-            sub_dir
-        } else {
-            let dest = PathBuf::from(&options.destination);
-            self.fs.create_dir_all(&dest).await?;
-            dest
+        let destination_dir = match options.effective_preset() {
+            ExportPreset::FlatFolder => PathBuf::from(&options.destination),
+            ExportPreset::KeepFolderStructure => {
+                let destination_root = PathBuf::from(&options.destination);
+                let relative = options
+                    .root_path
+                    .as_deref()
+                    .filter(|root_path| !root_path.is_empty())
+                    .and_then(|root_path| {
+                        file.parent()
+                            .and_then(|parent| parent.strip_prefix(Path::new(root_path)).ok())
+                    });
+                if let Some(relative) = relative {
+                    let mut dir = destination_root;
+                    for component in relative.components() {
+                        dir.push(component);
+                    }
+                    dir
+                } else {
+                    let folder_name = file
+                        .parent()
+                        .and_then(|p| p.file_name())
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("photos");
+                    destination_root.join(folder_name)
+                }
+            }
+            ExportPreset::SubfolderByStatus => {
+                let flag = self
+                    .flag_repo
+                    .get_flag(favourite_path)
+                    .await
+                    .unwrap_or(CullFlag::Unflagged);
+                PathBuf::from(&options.destination).join(flag.as_str())
+            }
         };
+        self.fs.create_dir_all(&destination_dir).await?;
 
         self.seed_taken_names(&destination_dir, taken_by_dir)
             .await?;
 
         let natural = destination_dir.join(name);
         if self.is_same_file(file, &natural).await? {
-            return Ok(Placed::Skipped);
+            return Ok(PlacedResult::Skipped);
         }
 
         let taken = taken_by_dir.get_mut(&destination_dir).ok_or_else(|| {
@@ -228,14 +296,37 @@ impl FavouriteService {
                 "export destination was not prepared for name reservation".to_string(),
             )
         })?;
-        let renamed = self
+        let (dest, renamed) = self
             .place_without_overwrite(file, &destination_dir, name, move_files, taken)
             .await?;
         Ok(if renamed {
-            Placed::Renamed
+            PlacedResult::Renamed(dest)
         } else {
-            Placed::Copied
+            PlacedResult::Copied(dest)
         })
+    }
+
+    async fn relocate_after_move(&self, favourite_path: &str, dest: &Path) -> Result<()> {
+        let dest_path = dest.to_string_lossy().into_owned();
+        let flag = self
+            .flag_repo
+            .get_flag(favourite_path)
+            .await
+            .unwrap_or(CullFlag::Unflagged);
+        if flag != CullFlag::Unflagged {
+            self.flag_repo.set_flag(&dest_path, flag).await?;
+            self.flag_repo
+                .set_flag(favourite_path, CullFlag::Unflagged)
+                .await?;
+        }
+        let marks = self.marks_repo.get_marks(favourite_path).await?;
+        if marks.rating > 0 || marks.label.is_some() {
+            self.marks_repo.set_rating(&dest_path, marks.rating).await?;
+            self.marks_repo.set_label(&dest_path, marks.label).await?;
+            self.marks_repo.set_rating(favourite_path, 0).await?;
+            self.marks_repo.set_label(favourite_path, None).await?;
+        }
+        Ok(())
     }
 
     async fn seed_taken_names(
@@ -262,7 +353,8 @@ impl FavouriteService {
     }
 
     /// Write `src` into `dir` under `original_name`, or `name (n).ext` when that
-    /// name is already reserved. Returns whether a suffix was required.
+    /// name is already reserved. Returns the placed path and whether a suffix
+    /// was required.
     async fn place_without_overwrite(
         &self,
         src: &Path,
@@ -270,7 +362,7 @@ impl FavouriteService {
         original_name: &OsStr,
         move_files: bool,
         taken: &mut HashSet<String>,
-    ) -> Result<bool> {
+    ) -> Result<(PathBuf, bool)> {
         for index in 0..MAX_NAME_ATTEMPTS {
             let candidate = uniquified_file_name(original_name, index);
             let key = collision_key(&candidate);
@@ -287,7 +379,7 @@ impl FavouriteService {
             match placed {
                 Ok(()) => {
                     taken.insert(key);
-                    return Ok(index > 0);
+                    return Ok((dest, index > 0));
                 }
                 Err(err) if name_is_taken(&err) => {
                     taken.insert(key);
@@ -550,11 +642,49 @@ impl FavouriteService {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Placed {
-    Copied,
-    Renamed,
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PlacedResult {
+    Copied(PathBuf),
+    Renamed(PathBuf),
     Skipped,
+}
+
+fn record_placed_file(
+    report: &mut ExportReport,
+    source: &Path,
+    dest: &Path,
+    destination_root: &str,
+) {
+    let ext = extension(source);
+    if is_raw_path(source) {
+        report.raw_count += 1;
+    } else if is_jpeg_extension(&ext) {
+        report.jpeg_count += 1;
+    } else if is_heic_path(source) {
+        report.heic_count += 1;
+    } else {
+        report.other_count += 1;
+    }
+
+    let key = folder_key(dest, destination_root);
+    *report.by_folder.entry(key).or_insert(0) += 1;
+}
+
+fn folder_key(dest: &Path, destination_root: &str) -> String {
+    let Some(parent) = dest.parent() else {
+        return ".".to_string();
+    };
+    let Ok(relative) = parent.strip_prefix(Path::new(destination_root)) else {
+        return ".".to_string();
+    };
+    if relative.as_os_str().is_empty() {
+        return ".".to_string();
+    }
+    relative
+        .components()
+        .map(|component| component.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 fn push_failure(report: &mut ExportReport, path: &str, reason: String) {

@@ -1,9 +1,9 @@
 use crate::tauri_api::events::TauriEventHub;
 use crate::tauri_api::state::AppState;
 use gallery_core::models::{
-    ColorLabel, CullFlag, ExportOptions, ExportReport, Favourite, FavouriteFolderGroup, FolderNode,
-    FolderScanResult, FolderStats, LoadingMode, PhotoCullState, PhotoMarks, PhotoMetadata,
-    Workspace,
+    ColorLabel, CullFlag, ExportFileType, ExportOptions, ExportPreset, ExportReport, Favourite,
+    FavouriteFolderGroup, FolderNode, FolderScanResult, FolderStats, LoadingMode, PhotoCullState,
+    PhotoMarks, PhotoMetadata, Workspace,
 };
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -37,6 +37,7 @@ pub async fn ensure_raw_preview(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn export_favourites(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -44,6 +45,10 @@ pub async fn export_favourites(
     mode: String,
     paths: Option<Vec<String>>,
     preserve_folder_structure: Option<bool>,
+    root_path: Option<String>,
+    preset: Option<ExportPreset>,
+    file_type: Option<ExportFileType>,
+    clear_flag_after_move: Option<bool>,
 ) -> Result<ExportReport, String> {
     let events = TauriEventHub::new(app);
     let options = ExportOptions {
@@ -51,6 +56,10 @@ pub async fn export_favourites(
         mode,
         paths,
         preserve_folder_structure: preserve_folder_structure.unwrap_or(false),
+        root_path,
+        preset,
+        file_type: file_type.unwrap_or_default(),
+        clear_flag_after_move: clear_flag_after_move.unwrap_or(false),
     };
     let cancel = Arc::clone(&state.export_cancel);
     state

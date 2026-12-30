@@ -69,11 +69,26 @@ export interface Workspace {
   last_opened_at: number;
 }
 
+export type ExportPreset =
+  | 'keep_folder_structure'
+  | 'flat_folder'
+  | 'subfolder_by_status';
+
+export type ExportFileType =
+  | 'raw_and_jpeg'
+  | 'jpeg_only'
+  | 'raw_only'
+  | 'heic_only';
+
 export interface ExportOptions {
   destination: string;
   mode: 'copy' | 'move';
   paths?: string[];
   preserve_folder_structure?: boolean;
+  root_path?: string | null;
+  preset?: ExportPreset | null;
+  file_type?: ExportFileType;
+  clear_flag_after_move?: boolean;
 }
 
 export interface ExportFailure {
@@ -89,4 +104,9 @@ export interface ExportReport {
   failures: ExportFailure[];
   cancelled: boolean;
   total: number;
+  raw_count?: number;
+  jpeg_count?: number;
+  heic_count?: number;
+  other_count?: number;
+  by_folder?: Record<string, number>;
 }

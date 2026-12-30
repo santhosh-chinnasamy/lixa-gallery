@@ -303,6 +303,25 @@ pub struct FavouriteFolderGroup {
     pub photos: Vec<PhotoMetadata>,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportPreset {
+    #[default]
+    KeepFolderStructure,
+    FlatFolder,
+    SubfolderByStatus,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportFileType {
+    #[default]
+    RawAndJpeg,
+    JpegOnly,
+    RawOnly,
+    HeicOnly,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExportOptions {
     pub destination: String,
@@ -310,6 +329,26 @@ pub struct ExportOptions {
     pub paths: Option<Vec<String>>,
     #[serde(default)]
     pub preserve_folder_structure: bool,
+    #[serde(default)]
+    pub root_path: Option<String>,
+    #[serde(default)]
+    pub preset: Option<ExportPreset>,
+    #[serde(default)]
+    pub file_type: ExportFileType,
+    #[serde(default)]
+    pub clear_flag_after_move: bool,
+}
+
+impl ExportOptions {
+    /// Effective preset, falling back to the legacy `preserve_folder_structure`
+    /// flag when `preset` is not explicitly specified.
+    pub fn effective_preset(&self) -> ExportPreset {
+        self.preset.unwrap_or(if self.preserve_folder_structure {
+            ExportPreset::KeepFolderStructure
+        } else {
+            ExportPreset::FlatFolder
+        })
+    }
 }
 
 /// One file that could not be exported. `reason` is the underlying error
@@ -327,7 +366,9 @@ pub struct ExportFailure {
 /// left untouched because the source and destination were the same file.
 /// `failed` matches `failures`. `cancelled` is set when the user stopped the
 /// export; counts are only the files finished before the stop. `total` is the
-/// number of files in the job.
+/// number of files in the job. The per-kind counts and `by_folder` breakdown
+/// cover files placed (copied or renamed), keyed by folder relative to the
+/// destination root (`"."` for the root itself).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ExportReport {
     pub copied: u32,
@@ -337,6 +378,16 @@ pub struct ExportReport {
     pub failures: Vec<ExportFailure>,
     pub cancelled: bool,
     pub total: u32,
+    #[serde(default)]
+    pub raw_count: u32,
+    #[serde(default)]
+    pub jpeg_count: u32,
+    #[serde(default)]
+    pub heic_count: u32,
+    #[serde(default)]
+    pub other_count: u32,
+    #[serde(default)]
+    pub by_folder: std::collections::BTreeMap<String, u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -456,11 +507,62 @@ mod tests {
             }],
             cancelled: true,
             total: 40,
+            raw_count: 3,
+            jpeg_count: 9,
+            heic_count: 0,
+            other_count: 0,
+            by_folder: [(".".to_string(), 12)].into_iter().collect(),
         };
         let json = serde_json::to_string(&report).unwrap();
         let back: ExportReport = serde_json::from_str(&json).unwrap();
         assert_eq!(back, report);
         assert!(json.contains("Permission denied (os error 13)"));
+    }
+
+    #[test]
+    fn export_report_defaults_new_fields_for_older_payloads() {
+        let json = r#"{
+            "copied": 1, "renamed": 0, "skipped": 0, "failed": 0,
+            "failures": [], "cancelled": false, "total": 1
+        }"#;
+        let report: ExportReport = serde_json::from_str(json).unwrap();
+        assert_eq!(report.raw_count, 0);
+        assert_eq!(report.jpeg_count, 0);
+        assert_eq!(report.heic_count, 0);
+        assert_eq!(report.other_count, 0);
+        assert!(report.by_folder.is_empty());
+    }
+
+    #[test]
+    fn export_options_defaults_and_effective_preset() {
+        let legacy = r#"{
+            "destination": "/out",
+            "mode": "copy",
+            "paths": null,
+            "preserve_folder_structure": false
+        }"#;
+        let options: ExportOptions = serde_json::from_str(legacy).unwrap();
+        assert_eq!(options.root_path, None);
+        assert_eq!(options.preset, None);
+        assert_eq!(options.file_type, ExportFileType::RawAndJpeg);
+        assert!(!options.clear_flag_after_move);
+        assert_eq!(options.effective_preset(), ExportPreset::FlatFolder);
+
+        let preserved: ExportOptions = serde_json::from_str(
+            r#"{"destination":"/out","mode":"copy","paths":null,"preserve_folder_structure":true}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            preserved.effective_preset(),
+            ExportPreset::KeepFolderStructure
+        );
+
+        let explicit: ExportOptions = serde_json::from_str(
+            r#"{"destination":"/out","mode":"copy","preset":"subfolder_by_status","file_type":"raw_only"}"#,
+        )
+        .unwrap();
+        assert_eq!(explicit.effective_preset(), ExportPreset::SubfolderByStatus);
+        assert_eq!(explicit.file_type, ExportFileType::RawOnly);
     }
 
     #[test]

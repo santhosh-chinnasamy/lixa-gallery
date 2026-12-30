@@ -1,7 +1,8 @@
 use super::fakes::*;
 use crate::favourite_service::FavouriteService;
 use gallery_core::models::{
-    ColorLabel, CullFlag, ExportOptions, ExportReport, FileMetadata, PhotoMetadata, Workspace,
+    ColorLabel, CullFlag, ExportFileType, ExportOptions, ExportReport, FileMetadata, PhotoMetadata,
+    Workspace,
 };
 use gallery_core::repos::CullFlagRepository;
 use std::path::PathBuf;
@@ -174,6 +175,10 @@ async fn test_export_favourites_selective() {
         mode: "copy".to_string(),
         paths: Some(vec!["/a/1.jpg".to_string()]),
         preserve_folder_structure: true,
+        root_path: None,
+        preset: None,
+        file_type: ExportFileType::RawAndJpeg,
+        clear_flag_after_move: false,
     };
 
     let report = service
@@ -187,6 +192,8 @@ async fn test_export_favourites_selective() {
             renamed: 0,
             skipped: 0,
             total: 1,
+            jpeg_count: 1,
+            by_folder: [("a".to_string(), 1)].into_iter().collect(),
             ..ExportReport::default()
         }
     );
@@ -248,6 +255,10 @@ async fn test_export_copies_the_raw_sibling_of_a_jpeg_pick() {
         mode: "copy".to_string(),
         paths: Some(vec!["/cards/IMG_0001.jpg".to_string()]),
         preserve_folder_structure: false,
+        root_path: None,
+        preset: None,
+        file_type: ExportFileType::RawAndJpeg,
+        clear_flag_after_move: false,
     };
     let report = service
         .export_favourites(&FakeEventHub, opts, &AtomicBool::new(false))
@@ -257,6 +268,9 @@ async fn test_export_copies_the_raw_sibling_of_a_jpeg_pick() {
     assert_eq!(report.copied, 2);
     assert_eq!(report.total, 2);
     assert_eq!(report.failed, 0);
+    assert_eq!(report.jpeg_count, 1);
+    assert_eq!(report.raw_count, 1);
+    assert_eq!(report.by_folder.get("."), Some(&2));
 
     let copied = fs.copied.lock().unwrap();
     let sources: Vec<_> = copied.iter().map(|(from, _)| from.clone()).collect();
