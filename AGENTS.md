@@ -51,6 +51,23 @@ This document provides context, technical details, and guidelines for AI assista
 - Do **not** ship hacks, hardcoded allowlists, or band-aid patches as long-term fixes.
 - Temporary workarounds or spikes are fine strictly to diagnose, reproduce, or verify a hypothesis — once verified, clean up the workaround and implement a durable, scalable root-cause fix informed by what the workaround proved.
 
+## PR Visual Verification (Screenshots & GIFs)
+
+- **When to attach**: Whenever a PR changes or visibly affects the UI in a way that helps reviewers grasp the change, add **Before** and **After** visuals in the PR description (or in a PR comment if captured after opening). Pure backend/docs/CI PRs skip visuals with a 1-line note (e.g., `No visual changes`).
+- **Deterministic capture first**: Capture using `./e2e/ui-review.sh` (setting `LIXA_BIN`, `LIXA_OUT`, `LIXA_THEME`, `LIXA_SCREEN`, and `LIXA_FOLDER` identically for `main` = **Before** and the PR branch = **After**). Do not rely on ad-hoc manual screenshots unless no harness state covers the change; when that happens, extend the harness so future runs stay deterministic.
+- **Comparison table format**: Present matched static captures in a Markdown side-by-side table:
+
+    ```markdown
+    | View / State | Before (`main`) | After (PR) |
+    | --- | --- | --- |
+    | Viewer — picked (dark) | ![Before](<url>) | ![After](<url>) |
+    ```
+
+- **PNG table vs. GIF threshold**:
+    - **Before/After PNG table**: `1–3` affected views/states (max **6 PNGs** total across light/dark; keep individual PNGs under ~500 KB, resizing/optimizing via `magick` if larger).
+    - **Compressed GIF walkthrough**: **`4+` affected views/states**, broad redesigns/theme sweeps, or **multi-step interactive flows/transitions** (menus, modals, zoom/pan, slideshow) where static pairs exceed the 6-PNG budget or miss motion. Target **≤ 5 MB** (hard ceiling **10 MB**), **720–960px wide**, **8–12 fps**, built deterministically from captured frames (e.g., `magick` or `ffmpeg`). Pair with at most 1 static key-frame PNG when crisp contrast/pixel inspection matters.
+- **Repo hygiene & hosting**: Never commit PR review screenshots or GIFs to `main` or the PR feature branch. Prefer GitHub web attachments or a dedicated orphan asset branch (e.g., `pr-assets`, pinned commit raw URLs on public repos) — and use only synthetic or public CC/CC0 fixtures (e.g., `~/Pictures/load-test/sets/B-mixed-500`), never private user photos. If no upload path is available, state explicitly that captures were generated locally in `e2e/out/` and await upload.
+
 ## Local Product Spec Tracker (`product-spec/`)
 
 A local-only product specification lives in `product-spec/` as its own standalone git repository and is excluded from this repository via `.git/info/exclude`.
