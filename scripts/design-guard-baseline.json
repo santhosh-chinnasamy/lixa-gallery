@@ -7,18 +7,6 @@
       "rule": "photo-object-cover",
       "match": "object-cover",
       "count": 1
-    },
-    {
-      "file": "src/components/ImageCard.svelte",
-      "rule": "tailwind-pick-red",
-      "match": "hover:text-red-600",
-      "count": 1
-    },
-    {
-      "file": "src/components/ImageCard.svelte",
-      "rule": "tailwind-pick-red",
-      "match": "text-red-600",
-      "count": 1
     }
   ],
   "copy": [
