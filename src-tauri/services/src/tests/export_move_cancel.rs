@@ -15,6 +15,7 @@ fn service_for(fs: Arc<ExportFs>) -> (FavouriteService, Arc<FakeFavouriteReposit
     let service = FavouriteService::new(
         favourites.clone(),
         favourites.clone(),
+        Arc::new(super::fakes::FakePhotoMarksRepository::new()),
         Arc::new(FakePhotoRepository {
             photos: Mutex::new(vec![]),
         }),

@@ -1,8 +1,9 @@
 use crate::tauri_api::events::TauriEventHub;
 use crate::tauri_api::state::AppState;
 use gallery_core::models::{
-    CullFlag, ExportOptions, ExportReport, Favourite, FavouriteFolderGroup, FolderNode,
-    FolderScanResult, FolderStats, LoadingMode, PhotoCullState, PhotoMetadata, Workspace,
+    ColorLabel, CullFlag, ExportOptions, ExportReport, Favourite, FavouriteFolderGroup, FolderNode,
+    FolderScanResult, FolderStats, LoadingMode, PhotoCullState, PhotoMarks, PhotoMetadata,
+    Workspace,
 };
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -157,6 +158,41 @@ pub async fn get_cull_flags(state: State<'_, AppState>) -> Result<Vec<PhotoCullS
     state
         .favourite
         .get_cull_flags()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn set_photo_rating(
+    state: State<'_, AppState>,
+    path: String,
+    rating: u8,
+) -> Result<(), String> {
+    state
+        .favourite
+        .set_photo_rating(path, rating)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn set_photo_label(
+    state: State<'_, AppState>,
+    path: String,
+    label: Option<ColorLabel>,
+) -> Result<(), String> {
+    state
+        .favourite
+        .set_photo_label(path, label)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn get_photo_marks(state: State<'_, AppState>) -> Result<Vec<PhotoMarks>, String> {
+    state
+        .favourite
+        .list_photo_marks()
         .await
         .map_err(|e| e.to_string())
 }

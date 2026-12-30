@@ -262,6 +262,9 @@ pub fn run() {
             commands::clear_favourites_by_prefix,
             commands::set_cull_flag,
             commands::get_cull_flags,
+            commands::set_photo_rating,
+            commands::set_photo_label,
+            commands::get_photo_marks,
             commands::save_workspace,
             commands::get_workspaces,
             commands::get_folder_tree,
@@ -325,6 +328,8 @@ pub fn run() {
                 let folder_stats_repo =
                     std::sync::Arc::new(db::SqliteFolderStatsRepository::new(pool.clone()));
                 let marks = std::sync::Arc::new(db::SqliteFavouriteRepository::new(pool.clone()));
+                let photo_marks_repo =
+                    std::sync::Arc::new(db::SqlitePhotoMarksRepository::new(pool.clone()));
                 let workspace_repo = std::sync::Arc::new(db::SqliteWorkspaceRepository::new(pool));
                 let image_processor = std::sync::Arc::new(infra::image::RayonImageProcessor::new());
                 let benchmark_logger =
@@ -346,6 +351,7 @@ pub fn run() {
                 let favourite = services::favourite_service::FavouriteService::new(
                     marks.clone(),
                     marks,
+                    photo_marks_repo,
                     photo_repo,
                     workspace_repo,
                     fs,

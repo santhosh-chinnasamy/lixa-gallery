@@ -2,11 +2,13 @@ use gallery_core::events::EventHub;
 use gallery_core::formats::group_raw_jpeg_pairs;
 use gallery_core::fs::{collision_key, is_cross_device, uniquified_file_name, FileSystem};
 use gallery_core::models::{
-    CullFlag, ExportFailure, ExportOptions, ExportReport, Favourite, FavouriteFolderGroup,
-    FileMetadata, GalleryError, PhotoCullState, PhotoMetadata, Result, Workspace,
+    ColorLabel, CullFlag, ExportFailure, ExportOptions, ExportReport, Favourite,
+    FavouriteFolderGroup, FileMetadata, GalleryError, PhotoCullState, PhotoMarks, PhotoMetadata,
+    Result, Workspace,
 };
 use gallery_core::repos::{
-    CullFlagRepository, FavouriteRepository, PhotoRepository, WorkspaceRepository,
+    CullFlagRepository, FavouriteRepository, PhotoMarksRepository, PhotoRepository,
+    WorkspaceRepository,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -24,6 +26,7 @@ const MAX_NAME_ATTEMPTS: u32 = 10_000;
 pub struct FavouriteService {
     favourite_repo: Arc<dyn FavouriteRepository>,
     flag_repo: Arc<dyn CullFlagRepository>,
+    marks_repo: Arc<dyn PhotoMarksRepository>,
     photo_repo: Arc<dyn PhotoRepository>,
     workspace_repo: Arc<dyn WorkspaceRepository>,
     fs: Arc<dyn FileSystem>,
@@ -33,6 +36,7 @@ impl FavouriteService {
     pub fn new(
         favourite_repo: Arc<dyn FavouriteRepository>,
         flag_repo: Arc<dyn CullFlagRepository>,
+        marks_repo: Arc<dyn PhotoMarksRepository>,
         photo_repo: Arc<dyn PhotoRepository>,
         workspace_repo: Arc<dyn WorkspaceRepository>,
         fs: Arc<dyn FileSystem>,
@@ -40,6 +44,7 @@ impl FavouriteService {
         Self {
             favourite_repo,
             flag_repo,
+            marks_repo,
             photo_repo,
             workspace_repo,
             fs,
@@ -48,6 +53,26 @@ impl FavouriteService {
 
     pub async fn set_cull_flag(&self, path: String, flag: CullFlag) -> Result<()> {
         self.flag_repo.set_flag(&path, flag).await
+    }
+
+    pub async fn set_photo_rating(&self, path: String, rating: u8) -> Result<()> {
+        self.marks_repo.set_rating(&path, rating).await
+    }
+
+    pub async fn set_photo_label(&self, path: String, label: Option<ColorLabel>) -> Result<()> {
+        self.marks_repo.set_label(&path, label).await
+    }
+
+    pub async fn get_photo_marks(&self, path: &str) -> Result<PhotoMarks> {
+        self.marks_repo.get_marks(path).await
+    }
+
+    pub async fn list_photo_marks(&self) -> Result<Vec<PhotoMarks>> {
+        self.marks_repo.list_marks().await
+    }
+
+    pub async fn list_photo_marks_by_prefix(&self, prefix: &str) -> Result<Vec<PhotoMarks>> {
+        self.marks_repo.list_marks_by_prefix(prefix).await
     }
 
     pub async fn get_cull_flag(&self, path: &str) -> Result<CullFlag> {

@@ -1,5 +1,6 @@
 use crate::models::{
-    CullFlag, Favourite, FolderStats, PhotoCullState, PhotoMetadata, Result, Workspace,
+    ColorLabel, CullFlag, Favourite, FolderStats, PhotoCullState, PhotoMarks, PhotoMetadata,
+    Result, Workspace,
 };
 use async_trait::async_trait;
 
@@ -40,6 +41,15 @@ pub trait CullFlagRepository: Send + Sync {
     async fn get_flag(&self, path: &str) -> Result<CullFlag>;
     async fn list_flags(&self) -> Result<Vec<PhotoCullState>>;
     async fn list_flags_by_prefix(&self, prefix: &str) -> Result<Vec<PhotoCullState>>;
+}
+
+#[async_trait]
+pub trait PhotoMarksRepository: Send + Sync {
+    async fn set_rating(&self, path: &str, rating: u8) -> Result<()>;
+    async fn set_label(&self, path: &str, label: Option<ColorLabel>) -> Result<()>;
+    async fn get_marks(&self, path: &str) -> Result<PhotoMarks>;
+    async fn list_marks(&self) -> Result<Vec<PhotoMarks>>;
+    async fn list_marks_by_prefix(&self, prefix: &str) -> Result<Vec<PhotoMarks>>;
 }
 
 #[async_trait]

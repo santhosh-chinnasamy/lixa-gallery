@@ -1,7 +1,7 @@
 use super::fakes::*;
 use crate::favourite_service::FavouriteService;
 use gallery_core::models::{
-    CullFlag, ExportOptions, ExportReport, FileMetadata, PhotoMetadata, Workspace,
+    ColorLabel, CullFlag, ExportOptions, ExportReport, FileMetadata, PhotoMetadata, Workspace,
 };
 use gallery_core::repos::CullFlagRepository;
 use std::path::PathBuf;
@@ -25,7 +25,15 @@ async fn test_favourite_flow() {
         copied: Mutex::new(vec![]),
     });
 
-    let service = FavouriteService::new(repo.clone(), repo.clone(), photo_repo, workspace_repo, fs);
+    let marks_repo = Arc::new(FakePhotoMarksRepository::new());
+    let service = FavouriteService::new(
+        repo.clone(),
+        repo.clone(),
+        marks_repo,
+        photo_repo,
+        workspace_repo,
+        fs,
+    );
 
     service
         .add_favourite("/path/to/photo.jpg".to_string())
@@ -89,7 +97,15 @@ async fn test_get_favourite_photos_and_groups() {
         copied: Mutex::new(vec![]),
     });
 
-    let service = FavouriteService::new(repo.clone(), repo.clone(), photo_repo, workspace_repo, fs);
+    let marks_repo = Arc::new(FakePhotoMarksRepository::new());
+    let service = FavouriteService::new(
+        repo.clone(),
+        repo.clone(),
+        marks_repo,
+        photo_repo,
+        workspace_repo,
+        fs,
+    );
 
     service
         .add_favourite("/wedding/img1.jpg".to_string())
@@ -137,9 +153,11 @@ async fn test_export_favourites_selective() {
         copied: Mutex::new(vec![]),
     });
 
+    let marks_repo = Arc::new(FakePhotoMarksRepository::new());
     let service = FavouriteService::new(
         repo.clone(),
         repo.clone(),
+        marks_repo,
         photo_repo,
         workspace_repo,
         fs.clone(),
@@ -216,7 +234,15 @@ async fn test_export_copies_the_raw_sibling_of_a_jpeg_pick() {
         copied: Mutex::new(vec![]),
     });
 
-    let service = FavouriteService::new(repo.clone(), repo, photo_repo, workspace_repo, fs.clone());
+    let marks_repo = Arc::new(FakePhotoMarksRepository::new());
+    let service = FavouriteService::new(
+        repo.clone(),
+        repo,
+        marks_repo,
+        photo_repo,
+        workspace_repo,
+        fs.clone(),
+    );
     let opts = ExportOptions {
         destination: "/export".to_string(),
         mode: "copy".to_string(),
@@ -254,7 +280,15 @@ async fn test_set_cull_flag_keeps_favourites_as_picks() {
         copied: Mutex::new(vec![]),
     });
 
-    let service = FavouriteService::new(repo.clone(), repo.clone(), photo_repo, workspace_repo, fs);
+    let marks_repo = Arc::new(FakePhotoMarksRepository::new());
+    let service = FavouriteService::new(
+        repo.clone(),
+        repo.clone(),
+        marks_repo,
+        photo_repo,
+        workspace_repo,
+        fs,
+    );
 
     service
         .set_cull_flag("/a.jpg".to_string(), CullFlag::Picked)
@@ -282,4 +316,58 @@ async fn test_set_cull_flag_keeps_favourites_as_picks() {
         .unwrap();
     assert!(service.get_favourites().await.unwrap().is_empty());
     assert_eq!(repo.list_flags().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn photo_marks_persist_across_unflag() {
+    let repo = Arc::new(FakeFavouriteRepository {
+        flags: Mutex::new(vec![]),
+    });
+    let marks_repo = Arc::new(FakePhotoMarksRepository::new());
+    let photo_repo = Arc::new(FakePhotoRepository {
+        photos: Mutex::new(vec![]),
+    });
+    let workspace_repo = Arc::new(FakeWorkspaceRepository {
+        workspaces: Mutex::new(vec![]),
+    });
+    let fs = Arc::new(FakeFileSystem {
+        files: Mutex::new(vec![]),
+        copied: Mutex::new(vec![]),
+    });
+
+    let service = FavouriteService::new(
+        repo.clone(),
+        repo,
+        marks_repo,
+        photo_repo,
+        workspace_repo,
+        fs,
+    );
+
+    let path = "/shoots/day1/a.jpg".to_string();
+    service
+        .set_cull_flag(path.clone(), CullFlag::Picked)
+        .await
+        .unwrap();
+    service.set_photo_rating(path.clone(), 4).await.unwrap();
+    service
+        .set_photo_label(path.clone(), Some(ColorLabel::Green))
+        .await
+        .unwrap();
+
+    service
+        .set_cull_flag(path.clone(), CullFlag::Unflagged)
+        .await
+        .unwrap();
+
+    let marks = service.get_photo_marks(&path).await.unwrap();
+    assert_eq!(marks.rating, 4);
+    assert_eq!(marks.label, Some(ColorLabel::Green));
+    let listed = service.list_photo_marks().await.unwrap();
+    assert_eq!(listed, vec![marks.clone()]);
+    let prefixed = service
+        .list_photo_marks_by_prefix("/shoots/day1")
+        .await
+        .unwrap();
+    assert_eq!(prefixed, vec![marks]);
 }
