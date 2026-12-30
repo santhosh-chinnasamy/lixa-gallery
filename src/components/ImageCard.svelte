@@ -3,7 +3,11 @@
   import { UNSUPPORTED_FORMAT_MESSAGE } from '$lib/imageSource';
   import { ensureThumbnailPath } from '$lib/ensureThumbQueue';
   import { gridThumbUrl } from '$lib/gridThumbUrl';
-  import { mediaUrl, pageIsHttpOrigin } from '$lib/protocolImage';
+  import {
+    hasMediaServer,
+    mediaUrl,
+    pageIsHttpOrigin,
+  } from '$lib/protocolImage';
   import { cullFlags, gridFit } from '../stores/galleryStore';
   import Filename from './Filename.svelte';
   import Flag from '@lucide/svelte/icons/flag';
@@ -43,9 +47,10 @@
   let lastPaintSrc = $state<string | null>(null);
 
   let imageSrc = $derived(ensuredSrc ?? gridThumbUrl(photo));
+  let useLegacyHttpThumb = $derived(pageIsHttpOrigin() && !hasMediaServer());
   // Http + no disk webp yet: stay on Loading until ensure finishes (or errors).
   let awaitingHttpThumb = $derived(
-    pageIsHttpOrigin() && imageSrc === null && !imageError,
+    useLegacyHttpThumb && imageSrc === null && !imageError,
   );
 
   function applyEnsuredThumb(thumbPath: string) {
@@ -78,7 +83,7 @@
       ensuredSrc = null;
     }
 
-    if (!pageIsHttpOrigin()) return;
+    if (!useLegacyHttpThumb) return;
     if (gridThumbUrl(photo) !== null) return;
     if (ensureAttempted) return;
 
@@ -115,7 +120,7 @@
 
   function handleImageError() {
     // Stale DB path. Rematerialize once — never invoke→blob on the grid.
-    if (!ensureAttempted && pageIsHttpOrigin()) {
+    if (!ensureAttempted && useLegacyHttpThumb) {
       ensureAttempted = true;
       void ensureThumbnailPath(photo.path)
         .then(applyEnsuredThumb)

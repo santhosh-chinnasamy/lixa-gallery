@@ -4,6 +4,7 @@
   import { listen, type UnlistenFn } from '@tauri-apps/api/event';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import '../app.css';
+  import { hasMediaServer, initMediaServer } from '$lib/protocolImage';
   import AppSidebar from '../components/AppSidebar.svelte';
   import ShortcutOverlay from '../components/ShortcutOverlay.svelte';
   import type { KeyboardActions } from '../types/events';
@@ -20,8 +21,10 @@
   import type { PhotoMetadata, PhotosUpdatedEvent } from '../types/photo';
   import type { Snippet } from 'svelte';
   import { get } from 'svelte/store';
+  import { untrack } from 'svelte';
 
   let { children }: { children?: Snippet } = $props();
+  let mediaReady = $state(hasMediaServer());
 
   // WebKit: `nav.from?.url.pathname` throws when `from` exists but `url` is
   // null (`?.` only guards one hop). That unhandled rejection aborts SvelteKit
@@ -51,12 +54,26 @@
   });
 
   $effect(() => {
+    let cancelled = false;
     initLogger();
     probe('layout.mount', {
       origin: typeof location !== 'undefined' ? location.origin : null,
       href: typeof location !== 'undefined' ? location.href : null,
     });
-    return initTheme();
+    untrack(() => {
+      if (!mediaReady) {
+        void initMediaServer().finally(() => {
+          if (!cancelled) {
+            mediaReady = true;
+          }
+        });
+      }
+    });
+    const cleanupTheme = initTheme();
+    return () => {
+      cancelled = true;
+      cleanupTheme();
+    };
   });
 
   $effect(() => {
@@ -128,7 +145,9 @@
     <main class="flex h-full min-w-0 flex-1 flex-col overflow-hidden">
       <!-- min-h-0 so route pages can own overflow-y-auto (e.g. Settings). -->
       <div class="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
-        {@render children?.()}
+        {#if mediaReady}
+          {@render children?.()}
+        {/if}
       </div>
     </main>
     <ErrorToast />
