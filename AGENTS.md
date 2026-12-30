@@ -76,16 +76,20 @@ This document provides context, technical details, and guidelines for AI assista
 ## Git, PR & Release Conventions
 
 - **Branch protection**: `main` requires pull requests (`GH013`); never push directly to `main`.
-- **Conventional Commits**: CI enforces `@commitlint` on commits and PR titles.
+- **Conventional Commits**: CI enforces `@commitlint` on commits and PR titles (`@commitlint/config-conventional`): header <= 100 chars, blank line before body and before footers (`Relates to #…`, `Closes #…`, `Co-authored-by: …`), **wrap body and footer lines at <= 72 chars** (hard cap 100 chars — never pass long single-line `-m` paragraphs).
+- **Local commitlint check**: fresh worktrees / non-direnv shells may skip `.husky/` hooks (or lack `core.hooksPath`), so run `direnv exec . yarn commitlint --from origin/main` before pushing.
+- **Verify CI after pushing**: check `gh pr checks <pr>` after opening or force-pushing a PR instead of assuming local checks match CI.
 - **Rebase over merge**: Prefer `git rebase origin/main` (or `git merge --ff-only` when local `main` is a direct ancestor) to keep history linear.
 - **Contributor PRs**: Check `maintainerCanModify`, preserve the original commit author when rebasing/fixing, push with `--force-with-lease`, and preview review comments before posting.
 - **Releases (`release-please`)**: Do NOT use empty commits in PRs to trigger releases (GitHub drops `changed_files: 0` on merge); rely on `release-please-config.json` (e.g., `bump-patch-for-minor-pre-major: false`).
-- **Worktree hygiene**: Isolate parallel work in `.worktrees/<slug>` and prune merged worktrees and local branches promptly.
+- **Worktree hygiene**: Isolate parallel work in `.worktrees/<slug>` and prune merged worktrees and local branches promptly. Fresh worktrees lack `node_modules` (and `prettier` can create `node_modules/.cache`); remove empty `.cache` before symlinking root `node_modules` for checks, and always `unlink` before committing or removing the worktree. Also check parallel PRs for shared-file overlap (including `scripts/design-guard-baseline.json`).
 
 ## PR Visual Verification (Screenshots & GIFs)
 
 - **When to attach**: Whenever a PR changes or visibly affects the UI in a way that helps reviewers grasp the change, add **Before** and **After** visuals in the PR description (or in a PR comment if captured after opening). Pure backend/docs/CI PRs skip visuals with a 1-line note (e.g., `No visual changes`).
 - **Deterministic capture first**: Capture using `./e2e/ui-review.sh` (setting `LIXA_BIN`, `LIXA_OUT`, `LIXA_THEME`, `LIXA_SCREEN`, and `LIXA_FOLDER` identically for `main` = **Before** and the PR branch = **After**). Do not rely on ad-hoc manual screenshots unless no harness state covers the change; when that happens, extend the harness so future runs stay deterministic.
+- **Release binary for harnesses**: `./e2e/ui-review.sh` / `./e2e/run.sh` require `yarn build` followed by `cargo build --release --features tauri/custom-protocol` (plain `cargo build --release` loads `localhost:1420`).
+- **Inspect before posting**: Visually inspect the captured screenshots/GIFs before posting PR tables.
 - **Comparison table format**: Present matched static captures in a Markdown side-by-side table:
 
     ```markdown
@@ -97,7 +101,7 @@ This document provides context, technical details, and guidelines for AI assista
 - **PNG table vs. GIF threshold**:
     - **Before/After PNG table**: `1–3` affected views/states (max **6 PNGs** total across light/dark; keep individual PNGs under ~500 KB, resizing/optimizing via `magick` if larger).
     - **Compressed GIF walkthrough**: **`4+` affected views/states**, broad redesigns/theme sweeps, or **multi-step interactive flows/transitions** (menus, modals, zoom/pan, slideshow) where static pairs exceed the 6-PNG budget or miss motion. Target **≤ 5 MB** (hard ceiling **10 MB**), **720–960px wide**, **8–12 fps**, built deterministically from captured frames (e.g., `magick` or `ffmpeg`). Pair with at most 1 static key-frame PNG when crisp contrast/pixel inspection matters.
-- **Repo hygiene & hosting**: Never commit PR review screenshots or GIFs to `main` or the PR feature branch. Prefer GitHub web attachments or a dedicated orphan asset branch (e.g., `pr-assets`, pinned commit raw URLs on public repos) — and use only synthetic or public CC/CC0 fixtures (e.g., `~/Pictures/load-test/sets/B-mixed-500`), never private user photos. If no upload path is available, state explicitly that captures were generated locally in `e2e/out/` and await upload.
+- **Repo hygiene & hosting**: Never commit PR review screenshots or GIFs to `main` or the PR feature branch. Prefer GitHub web attachments or a dedicated orphan asset branch (e.g., `pr-assets`, pinned commit raw URLs on public repos) — and use only synthetic or public CC/CC0 fixtures (e.g., `~/Pictures/load-test/sets/B-mixed-500`), never private user photos. Create a new orphan `pr-assets` worktree with `git worktree add --orphan -b pr-assets .worktrees/pr-assets` (never `rm -rf` globbing dotfiles). If no upload path is available, state explicitly that captures were generated locally in `e2e/out/` and await upload.
 
 ## Local Product Spec Tracker (`product-spec/`)
 
@@ -116,6 +120,10 @@ A local-only product specification lives in `product-spec/` as its own standalon
 ### Tauri 2
 - Use the Tauri 2 API for filesystem access, dialogs, and window management.
 - Backend logic should be implemented in the Rust workspace crates (`src-tauri/gallery-core`, `src-tauri/services`, `src-tauri/infra`) and exposed via `#[tauri::command]` in `src-tauri/src/tauri_api/commands.rs`.
+
+### Database / SQLite
+- Use forward-only additive SQLite migrations only; never rewrite an existing migration.
+- Keep independent user marks (e.g., `photo_marks` ratings/labels) in tables separate from `cull_flags`, because `cull_flags` deletes rows on `Unflag`.
 
 ### Styling
 - Use Tailwind CSS classes for styling.
