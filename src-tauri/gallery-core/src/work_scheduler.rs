@@ -488,6 +488,7 @@ mod tests {
             preview_path: None,
             exif: None,
             is_raw: false,
+            unreadable_reason: None,
         }
     }
 

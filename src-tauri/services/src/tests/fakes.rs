@@ -178,6 +178,7 @@ impl ImageProcessor for FakeImageProcessor {
             preview_path: None,
             exif: None,
             is_raw: gallery_core::formats::is_raw_path(path),
+            unreadable_reason: None,
         })
     }
 
@@ -212,6 +213,7 @@ impl PhotoRepository for FakePhotoRepository {
                 exif: p.exif.clone(),
                 preview_path: p.preview_path.clone(),
                 sidecar_path: p.sidecar_path.clone(),
+                unreadable_reason: p.unreadable_reason.clone(),
             })
             .collect())
     }
@@ -227,7 +229,13 @@ impl PhotoRepository for FakePhotoRepository {
 
     async fn batch_insert_photos(&self, photos: &[PhotoMetadata]) -> Result<()> {
         let mut existing = self.photos.lock().unwrap();
-        existing.extend(photos.to_vec());
+        for photo in photos {
+            if let Some(index) = existing.iter().position(|row| row.path == photo.path) {
+                existing[index] = photo.clone();
+            } else {
+                existing.push(photo.clone());
+            }
+        }
         Ok(())
     }
 }

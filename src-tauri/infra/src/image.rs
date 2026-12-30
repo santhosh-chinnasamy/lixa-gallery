@@ -45,6 +45,7 @@ impl RayonImageProcessor {
                 preview_path: rendered.preview_path,
                 exif: Some(rendered.exif),
                 is_raw: true,
+                unreadable_reason: None,
             });
         }
 
@@ -72,6 +73,7 @@ impl RayonImageProcessor {
                 preview_path: None,
                 exif: Some(exif),
                 is_raw: false,
+                unreadable_reason: None,
             });
         }
 
@@ -93,6 +95,7 @@ impl RayonImageProcessor {
                 preview_path: None,
                 exif: Some(exif),
                 is_raw: false,
+                unreadable_reason: None,
             });
         }
         if output_path.is_file() {
@@ -105,6 +108,7 @@ impl RayonImageProcessor {
                     preview_path: None,
                     exif: Some(exif),
                     is_raw: false,
+                    unreadable_reason: None,
                 });
             }
             // Lossless-era leftover or non-WebP bytes: drop and re-encode lossy.
@@ -169,6 +173,7 @@ impl RayonImageProcessor {
             preview_path: None,
             exif: Some(exif),
             is_raw: false,
+            unreadable_reason: None,
         })
     }
 }

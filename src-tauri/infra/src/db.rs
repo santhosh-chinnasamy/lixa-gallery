@@ -135,7 +135,7 @@ impl PhotoRepository for SqlitePhotoRepository {
     async fn get_cached_photos_for_path(&self, prefix: &str) -> Result<Vec<CachedPhotoRecord>> {
         let filter = FolderPrefixFilter::for_path(prefix);
         let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(
-            "SELECT path, thumbnail_path, mtime, size, exif_json, preview_path, sidecar_path
+            "SELECT path, thumbnail_path, mtime, size, exif_json, preview_path, sidecar_path, unreadable_reason
              FROM photos
              WHERE ",
         );
@@ -158,6 +158,7 @@ impl PhotoRepository for SqlitePhotoRepository {
                     exif: exif_json.and_then(|json| serde_json::from_str::<ExifInfo>(&json).ok()),
                     preview_path: row.get("preview_path"),
                     sidecar_path: row.get("sidecar_path"),
+                    unreadable_reason: row.get("unreadable_reason"),
                 }
             })
             .collect();
@@ -174,7 +175,7 @@ impl PhotoRepository for SqlitePhotoRepository {
         const CHUNK: usize = 500;
         for chunk in paths.chunks(CHUNK) {
             let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(
-                "SELECT path, name, thumbnail_path, mtime, ctime, size, exif_json, preview_path, sidecar_path FROM photos WHERE path IN (",
+                "SELECT path, name, thumbnail_path, mtime, ctime, size, exif_json, preview_path, sidecar_path, unreadable_reason FROM photos WHERE path IN (",
             );
             let mut separated = qb.separated(", ");
             for p in chunk {
@@ -204,6 +205,7 @@ impl PhotoRepository for SqlitePhotoRepository {
                     preview_path: row.get("preview_path"),
                     exif: exif_json.and_then(|json| serde_json::from_str::<ExifInfo>(&json).ok()),
                     is_raw: is_raw_path(Path::new(&path)),
+                    unreadable_reason: row.get("unreadable_reason"),
                 });
             }
         }
@@ -225,7 +227,7 @@ impl PhotoRepository for SqlitePhotoRepository {
         const CHUNK: usize = 1_000;
         for chunk in photos.chunks(CHUNK) {
             let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(
-                "INSERT INTO photos (path, name, thumbnail_path, mtime, ctime, size, exif_json, preview_path, sidecar_path) ",
+                "INSERT INTO photos (path, name, thumbnail_path, mtime, ctime, size, exif_json, preview_path, sidecar_path, unreadable_reason) ",
             );
             qb.push_values(chunk, |mut b, p| {
                 let exif_json = p
@@ -240,7 +242,8 @@ impl PhotoRepository for SqlitePhotoRepository {
                     .push_bind(p.metadata.size as i64)
                     .push_bind(exif_json)
                     .push_bind(&p.preview_path)
-                    .push_bind(&p.sidecar_path);
+                    .push_bind(&p.sidecar_path)
+                    .push_bind(&p.unreadable_reason);
             });
             qb.push(
                 " ON CONFLICT(path) DO UPDATE SET
@@ -251,14 +254,16 @@ impl PhotoRepository for SqlitePhotoRepository {
                     size=excluded.size,
                     exif_json=COALESCE(excluded.exif_json, photos.exif_json),
                     preview_path=COALESCE(excluded.preview_path, photos.preview_path),
-                    sidecar_path=excluded.sidecar_path
+                    sidecar_path=excluded.sidecar_path,
+                    unreadable_reason=excluded.unreadable_reason
                   WHERE photos.mtime <> excluded.mtime
                      OR photos.size  <> excluded.size
                      OR photos.thumbnail_path <> excluded.thumbnail_path
                      OR photos.name  <> excluded.name
                      OR IFNULL(photos.exif_json, '') <> IFNULL(COALESCE(excluded.exif_json, photos.exif_json), '')
                      OR IFNULL(photos.preview_path, '') <> IFNULL(COALESCE(excluded.preview_path, photos.preview_path), '')
-                     OR IFNULL(photos.sidecar_path, '') <> IFNULL(excluded.sidecar_path, '')",
+                     OR IFNULL(photos.sidecar_path, '') <> IFNULL(excluded.sidecar_path, '')
+                     OR IFNULL(photos.unreadable_reason, '') <> IFNULL(excluded.unreadable_reason, '')",
             );
 
             qb.build()
@@ -597,6 +602,7 @@ mod tests {
                 ..Default::default()
             }),
             is_raw: false,
+            unreadable_reason: None,
         }];
 
         repo.batch_insert_photos(&photos).await.unwrap();
@@ -750,9 +756,67 @@ mod tests {
                 preview_path: None,
                 exif: None,
                 is_raw: false,
+                unreadable_reason: None,
             })
             .collect();
         repo.batch_insert_photos(&photos).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_unreadable_reason_persists_and_clears() {
+        let pool = setup_test_db().await;
+        let repo = SqlitePhotoRepository::new(pool);
+
+        let photo = |unreadable_reason: Option<&str>| PhotoMetadata {
+            metadata: FileMetadata {
+                name: "broken.jpg".to_string(),
+                modified: 100,
+                created: 100,
+                size: 500,
+            },
+            thumbnail_path: String::new(),
+            path: "/photos/broken.jpg".to_string(),
+            sidecar_path: None,
+            preview_path: None,
+            exif: None,
+            is_raw: false,
+            unreadable_reason: unreadable_reason.map(str::to_string),
+        };
+
+        repo.batch_insert_photos(&[photo(Some("corrupt header"))])
+            .await
+            .unwrap();
+
+        let cached = repo.get_cached_photos_for_path("/photos/").await.unwrap();
+        assert_eq!(cached.len(), 1);
+        assert_eq!(
+            cached[0].unreadable_reason.as_deref(),
+            Some("corrupt header")
+        );
+
+        let fetched = repo
+            .get_photos_by_paths(&["/photos/broken.jpg".to_string()])
+            .await
+            .unwrap();
+        assert_eq!(fetched.len(), 1);
+        assert_eq!(
+            fetched[0].unreadable_reason.as_deref(),
+            Some("corrupt header")
+        );
+
+        // Same mtime/size, reason cleared: the update must still be written.
+        repo.batch_insert_photos(&[photo(None)]).await.unwrap();
+
+        let cached = repo.get_cached_photos_for_path("/photos/").await.unwrap();
+        assert_eq!(cached.len(), 1);
+        assert!(cached[0].unreadable_reason.is_none());
+
+        let fetched = repo
+            .get_photos_by_paths(&["/photos/broken.jpg".to_string()])
+            .await
+            .unwrap();
+        assert_eq!(fetched.len(), 1);
+        assert!(fetched[0].unreadable_reason.is_none());
     }
 
     async fn cached_paths(

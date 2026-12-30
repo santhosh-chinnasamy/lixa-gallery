@@ -10,6 +10,7 @@ pub struct CachedPhotoRecord {
     pub exif: Option<crate::models::ExifInfo>,
     pub preview_path: Option<String>,
     pub sidecar_path: Option<String>,
+    pub unreadable_reason: Option<String>,
 }
 
 #[async_trait]
