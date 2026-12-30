@@ -9,8 +9,10 @@
     pageIsHttpOrigin,
   } from '$lib/protocolImage';
   import { cullFlags, gridFit } from '../stores/galleryStore';
+  import { labelSwatchClass, photoMarks } from '../stores/photoMarksStore';
   import Filename from './Filename.svelte';
   import Flag from '@lucide/svelte/icons/flag';
+  import Star from '@lucide/svelte/icons/star';
   import ImageOff from '@lucide/svelte/icons/image-off';
   import X from '@lucide/svelte/icons/x';
   import type { PhotoMetadata } from '../types/photo';
@@ -34,6 +36,7 @@
   } = $props();
 
   let flag = $derived<CullFlag>($cullFlags.get(photo.path) ?? 'unflagged');
+  let marks = $derived($photoMarks.get(photo.path));
   let isPicked = $derived(flag === 'picked');
   let isRejected = $derived(flag === 'rejected');
   let fileName = $derived(photo.metadata.name);
@@ -246,6 +249,23 @@
         <Flag size={16} class={isPicked ? 'fill-current' : ''} />
       {/if}
     </button>
+
+    {#if (marks?.rating ?? 0) > 0 || marks?.label}
+      <div
+        class="pointer-events-none absolute bottom-2 left-2 flex items-center gap-1 rounded bg-black/65 px-1.5 py-0.5 text-[10px] font-medium text-white backdrop-blur-sm"
+      >
+        {#if marks?.label}
+          <span
+            class={`h-2 w-2 rounded-full ${labelSwatchClass(marks.label)}`}
+            aria-hidden="true"
+          ></span>
+        {/if}
+        {#if (marks?.rating ?? 0) > 0}
+          <Star size={10} class="fill-current" aria-hidden="true" />
+          <span class="tabular-nums">{marks?.rating}</span>
+        {/if}
+      </div>
+    {/if}
 
     <div
       class="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/60 to-transparent p-3 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus:opacity-100"

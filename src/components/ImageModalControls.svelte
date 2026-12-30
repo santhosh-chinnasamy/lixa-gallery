@@ -15,6 +15,9 @@
   import Lock from '@lucide/svelte/icons/lock';
   import LockOpen from '@lucide/svelte/icons/lock-open';
   import Undo2 from '@lucide/svelte/icons/undo-2';
+  import Star from '@lucide/svelte/icons/star';
+  import type { ColorLabel } from '../types/photo';
+  import { labelSwatchClass } from '../stores/photoMarksStore';
 
   let {
     currentIndex,
@@ -39,6 +42,8 @@
     onTogglePick,
     onToggleReject,
     onUnflag,
+    rating = 0,
+    colorLabel = null,
     showInfo,
     onToggleInfo,
     onStartSlideshow,
@@ -66,6 +71,8 @@
     onTogglePick: () => void;
     onToggleReject?: () => void;
     onUnflag: () => void;
+    rating?: number;
+    colorLabel?: ColorLabel | null;
     showInfo: boolean;
     onToggleInfo: () => void;
     onStartSlideshow?: () => void;
@@ -194,6 +201,23 @@
       >
         <Undo2 size={16} />
       </button>
+
+      {#if rating > 0 || colorLabel}
+        <span
+          class="flex items-center gap-1 rounded bg-black/65 px-1.5 py-0.5 text-[10px] font-medium text-white"
+        >
+          {#if colorLabel}
+            <span
+              class={`h-2 w-2 rounded-full ${labelSwatchClass(colorLabel)}`}
+              aria-hidden="true"
+            ></span>
+          {/if}
+          {#if rating > 0}
+            <Star size={11} class="fill-current" aria-hidden="true" />
+            <span class="tabular-nums">{rating}</span>
+          {/if}
+        </span>
+      {/if}
     </div>
 
     <div class="h-5 w-px bg-border" aria-hidden="true"></div>

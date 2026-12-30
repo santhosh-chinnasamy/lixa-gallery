@@ -12,7 +12,7 @@
   } from '$lib/photoOrder';
   import { createVirtualizer } from '@tanstack/svelte-virtual';
   import { immediateSubfolders } from '$lib/folderEmptyState';
-  import { tick, untrack } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { get } from 'svelte/store';
   import {
     searchQuery,
@@ -33,10 +33,17 @@
   import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
   import {
     isTextEntry,
+    labelFromKeyEvent,
+    ratingFromKeyEvent,
     setShortcutLayer,
     shortcutHelpOpen,
     shortcutMatches,
   } from '$lib/shortcuts';
+  import {
+    labelFilter,
+    minRatingFilter,
+    photoMarks,
+  } from '../stores/photoMarksStore';
 
   let {
     photos = [],
@@ -84,6 +91,10 @@
 
   let subfolders = $derived(immediateSubfolders($folderTree, $currentFolder));
 
+  onMount(() => {
+    void photoMarks.initialize();
+  });
+
   // Last displayed order. Thumbnail patches keep it so the grid does not
   // localeCompare the whole folder on every batch.
   let orderedPhotos: PhotoMetadata[] | null = null;
@@ -119,6 +130,19 @@
         const q = $searchQuery.toLowerCase();
         incoming = incoming.filter((p) =>
           p.metadata.name.toLowerCase().includes(q),
+        );
+      }
+
+      if ($minRatingFilter > 0) {
+        incoming = incoming.filter(
+          (photo) =>
+            ($photoMarks.get(photo.path)?.rating ?? 0) >= $minRatingFilter,
+        );
+      }
+
+      if ($labelFilter !== 'all') {
+        incoming = incoming.filter(
+          (photo) => $photoMarks.get(photo.path)?.label === $labelFilter,
         );
       }
     }
@@ -214,6 +238,25 @@
     if (selectedImage || isSlideshowOpen) return;
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     if (processedPhotos.length === 0) return;
+
+    const rating = ratingFromKeyEvent(event);
+    if (rating !== null) {
+      const photo = processedPhotos[activeIndex];
+      if (photo) {
+        event.preventDefault();
+        void photoMarks.setRating(photo.path, rating);
+      }
+      return;
+    }
+    const label = labelFromKeyEvent(event);
+    if (label) {
+      const photo = processedPhotos[activeIndex];
+      if (photo) {
+        event.preventDefault();
+        void photoMarks.toggleLabel(photo.path, label);
+      }
+      return;
+    }
 
     if (shortcutMatches(event, 'move-right')) {
       event.preventDefault();

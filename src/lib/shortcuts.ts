@@ -1,4 +1,5 @@
 import { writable } from 'svelte/store';
+import type { ColorLabel } from '../types/photo';
 
 export type ShortcutContext =
   | 'app'
@@ -36,6 +37,20 @@ export const SHORTCUTS: readonly Shortcut[] = [
     id: 'unflag',
     label: 'Unflag',
     chords: [['U']],
+    contexts: ['grid', 'viewer', 'slideshow'],
+  },
+  {
+    id: 'rate',
+    label: 'Set star rating',
+    detail: '0 clears rating',
+    chords: [['1–5'], ['0']],
+    contexts: ['grid', 'viewer', 'slideshow'],
+  },
+  {
+    id: 'color-label',
+    label: 'Colour label',
+    detail: 'Red, Yellow, Green, Blue (press again to clear)',
+    chords: [['6'], ['7'], ['8'], ['9']],
     contexts: ['grid', 'viewer', 'slideshow'],
   },
   {
@@ -121,8 +136,10 @@ export const SHORTCUTS: readonly Shortcut[] = [
   {
     id: 'zoom-reset',
     label: 'Reset zoom',
-    detail: 'With or without Ctrl',
-    chords: [['0']],
+    chords: [
+      ['Ctrl', '0'],
+      ['⌘', '0'],
+    ],
     contexts: ['viewer'],
   },
   {
@@ -262,10 +279,42 @@ function plainKey(event: KeyboardEvent, ...keys: string[]): boolean {
   return keys.includes(pressed);
 }
 
+export function ratingFromKeyEvent(event: KeyboardEvent): number | null {
+  if (event.metaKey || event.ctrlKey || event.altKey) return null;
+  if (event.key.length !== 1 || event.key < '0' || event.key > '5') {
+    return null;
+  }
+  return Number(event.key);
+}
+
+export function labelFromKeyEvent(event: KeyboardEvent): ColorLabel | null {
+  if (event.metaKey || event.ctrlKey || event.altKey) return null;
+  switch (event.key) {
+    case '6':
+      return 'red';
+    case '7':
+      return 'yellow';
+    case '8':
+      return 'green';
+    case '9':
+      return 'blue';
+    default:
+      return null;
+  }
+}
+
 const MATCHERS: Record<string, (event: KeyboardEvent) => boolean> = {
   pick: (event) => plainKey(event, 'p', 'l', 'f'),
   reject: (event) => plainKey(event, 'x'),
   unflag: (event) => plainKey(event, 'u'),
+  rate: (event) => ratingFromKeyEvent(event) !== null,
+  'rate-clear': (event) => plainKey(event, '0'),
+  'rate-1': (event) => plainKey(event, '1'),
+  'rate-2': (event) => plainKey(event, '2'),
+  'rate-3': (event) => plainKey(event, '3'),
+  'rate-4': (event) => plainKey(event, '4'),
+  'rate-5': (event) => plainKey(event, '5'),
+  'color-label': (event) => labelFromKeyEvent(event) !== null,
   'move-left': (event) => plainKey(event, 'ArrowLeft'),
   'move-right': (event) => plainKey(event, 'ArrowRight'),
   'move-up': (event) => plainKey(event, 'ArrowUp'),
@@ -281,7 +330,8 @@ const MATCHERS: Record<string, (event: KeyboardEvent) => boolean> = {
     !event.altKey && (event.key === '+' || event.key === '='),
   'zoom-out': (event) =>
     !event.altKey && (event.key === '-' || event.key === '_'),
-  'zoom-reset': (event) => !event.altKey && event.key === '0',
+  'zoom-reset': (event) =>
+    (event.metaKey || event.ctrlKey) && !event.altKey && event.key === '0',
   'zoom-toggle': (event) => plainKey(event, 'z'),
   info: (event) => plainKey(event, 'i'),
   'start-slideshow': (event) => plainKey(event, 's'),
