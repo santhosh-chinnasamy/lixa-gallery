@@ -277,7 +277,10 @@ pub fn run() {
             commands::preview_is_cached,
             commands::warm_preview,
             commands::get_media_server_info,
-            commands::get_disk_free_space
+            commands::get_disk_free_space,
+            commands::sync_photo_xmp,
+            commands::import_folder_xmp,
+            commands::export_folder_xmp
         ])
         .setup(|app| {
             let app_handle = app.handle().clone();
@@ -348,6 +351,12 @@ pub fn run() {
                     tokio::runtime::Handle::current(),
                     events,
                 );
+                let xmp = services::xmp_service::XmpService::new(
+                    std::sync::Arc::new(infra::xmp::FsXmpSidecarStore),
+                    marks.clone(),
+                    photo_marks_repo.clone(),
+                    fs.clone(),
+                );
                 let favourite = services::favourite_service::FavouriteService::new(
                     marks.clone(),
                     marks,
@@ -374,6 +383,7 @@ pub fn run() {
                 app_handle.manage(AppState {
                     gallery,
                     favourite,
+                    xmp,
                     thumbnail_path: thumbnail_path.to_string_lossy().to_string(),
                     export_cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
                     allowed_roots: std::sync::Arc::clone(&allowed_roots),

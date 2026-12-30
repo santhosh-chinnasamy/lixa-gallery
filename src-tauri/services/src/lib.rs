@@ -1,5 +1,6 @@
 pub mod favourite_service;
 pub mod gallery_service;
+pub mod xmp_service;
 
 pub mod tests;
 

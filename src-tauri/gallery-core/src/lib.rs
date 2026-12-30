@@ -9,3 +9,4 @@ pub mod repos;
 pub mod thumbnail_cache;
 pub mod work;
 pub mod work_scheduler;
+pub mod xmp;

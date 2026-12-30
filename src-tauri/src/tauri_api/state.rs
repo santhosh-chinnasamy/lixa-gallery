@@ -1,4 +1,6 @@
-use services::{favourite_service::FavouriteService, gallery_service::GalleryService};
+use services::{
+    favourite_service::FavouriteService, gallery_service::GalleryService, xmp_service::XmpService,
+};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, RwLock};
@@ -7,6 +9,7 @@ use tauri::Manager;
 pub struct AppState {
     pub gallery: GalleryService,
     pub favourite: FavouriteService,
+    pub xmp: XmpService,
     pub thumbnail_path: String,
     /// Set by `cancel_export` and read between files. `begin_export` clears it
     /// for the next run.

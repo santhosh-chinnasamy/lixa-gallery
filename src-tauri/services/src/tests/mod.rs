@@ -10,3 +10,5 @@ pub mod fakes;
 mod favourite_service_tests;
 #[cfg(test)]
 mod gallery_service_tests;
+#[cfg(test)]
+mod xmp_service_tests;
