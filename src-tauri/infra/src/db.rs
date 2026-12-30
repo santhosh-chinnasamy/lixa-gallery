@@ -277,6 +277,22 @@ impl PhotoRepository for SqlitePhotoRepository {
             .map_err(|e| gallery_core::models::GalleryError::Db(e.to_string()))?;
         Ok(())
     }
+
+    async fn list_unreadable_photos(&self) -> Result<Vec<(String, String)>> {
+        let rows = sqlx::query(
+            "SELECT path, unreadable_reason FROM photos
+             WHERE unreadable_reason IS NOT NULL
+             ORDER BY path ASC",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(db_err)?;
+
+        Ok(rows
+            .into_iter()
+            .map(|row| (row.get("path"), row.get("unreadable_reason")))
+            .collect())
+    }
 }
 
 pub struct SqliteFavouriteRepository {
@@ -817,6 +833,55 @@ mod tests {
             .unwrap();
         assert_eq!(fetched.len(), 1);
         assert!(fetched[0].unreadable_reason.is_none());
+    }
+
+    #[tokio::test]
+    async fn test_list_unreadable_photos_excludes_healthy_sorts_and_clears() {
+        let pool = setup_test_db().await;
+        let repo = SqlitePhotoRepository::new(pool);
+
+        let photo = |path: &str, unreadable_reason: Option<&str>| PhotoMetadata {
+            metadata: FileMetadata {
+                name: path.rsplit('/').next().unwrap_or(path).to_string(),
+                modified: 100,
+                created: 100,
+                size: 500,
+            },
+            thumbnail_path: String::new(),
+            path: path.to_string(),
+            sidecar_path: None,
+            preview_path: None,
+            exif: None,
+            is_raw: false,
+            unreadable_reason: unreadable_reason.map(str::to_string),
+        };
+
+        repo.batch_insert_photos(&[
+            photo("/photos/c.jpg", Some("truncated header")),
+            photo("/photos/a.jpg", Some("unsupported codec")),
+            photo("/photos/b.jpg", None),
+        ])
+        .await
+        .unwrap();
+
+        let unreadable = repo.list_unreadable_photos().await.unwrap();
+        assert_eq!(
+            unreadable,
+            vec![
+                ("/photos/a.jpg".to_string(), "unsupported codec".to_string()),
+                ("/photos/c.jpg".to_string(), "truncated header".to_string()),
+            ]
+        );
+
+        // Clearing the reason removes the row from the diagnostic listing.
+        repo.batch_insert_photos(&[photo("/photos/a.jpg", None)])
+            .await
+            .unwrap();
+        let unreadable = repo.list_unreadable_photos().await.unwrap();
+        assert_eq!(
+            unreadable,
+            vec![("/photos/c.jpg".to_string(), "truncated header".to_string())]
+        );
     }
 
     async fn cached_paths(

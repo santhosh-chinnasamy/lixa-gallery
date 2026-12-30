@@ -11,9 +11,11 @@
   import { cullFlags, gridFit } from '../stores/galleryStore';
   import Filename from './Filename.svelte';
   import Flag from '@lucide/svelte/icons/flag';
+  import ImageOff from '@lucide/svelte/icons/image-off';
   import X from '@lucide/svelte/icons/x';
   import type { PhotoMetadata } from '../types/photo';
   import type { CullFlag } from '../lib/cull';
+  import { t } from '$lib/i18n';
 
   let {
     photo,
@@ -36,6 +38,7 @@
   let isRejected = $derived(flag === 'rejected');
   let fileName = $derived(photo.metadata.name);
   let showWholeFrame = $derived($gridFit === 'fit');
+  let unreadableReason = $derived(photo.unreadable_reason?.trim() || null);
 
   // Sync URL from disk path. Override only after a one-shot ensure.
   // Under http, never fall through to protocol URLs (gridThumbUrl returns null).
@@ -76,6 +79,7 @@
   $effect(() => {
     const path = photo.path;
     void photo.thumbnail_path;
+    if (unreadableReason) return;
 
     if (ensureForPath !== path) {
       ensureForPath = path;
@@ -152,7 +156,16 @@
         showWholeFrame ? 'bg-neutral-300 dark:bg-neutral-800' : 'bg-muted'
       }`}
     >
-      {#if awaitingHttpThumb}
+      {#if unreadableReason}
+        <div
+          class="flex h-full w-full flex-col items-center justify-center gap-1.5 bg-muted p-3 text-center text-muted-foreground"
+          title={unreadableReason}
+        >
+          <ImageOff size={20} aria-hidden="true" />
+          <div class="text-xs font-medium">{t('grid.unreadable')}</div>
+          <div class="max-w-full truncate text-[11px]">{fileName}</div>
+        </div>
+      {:else if awaitingHttpThumb}
         <div
           class="flex h-full w-full animate-pulse items-center justify-center bg-muted"
         >

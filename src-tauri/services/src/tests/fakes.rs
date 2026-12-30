@@ -238,6 +238,20 @@ impl PhotoRepository for FakePhotoRepository {
         }
         Ok(())
     }
+
+    async fn list_unreadable_photos(&self) -> Result<Vec<(String, String)>> {
+        let photos = self.photos.lock().unwrap();
+        let mut unreadable: Vec<(String, String)> = photos
+            .iter()
+            .filter_map(|p| {
+                p.unreadable_reason
+                    .as_ref()
+                    .map(|reason| (p.path.clone(), reason.clone()))
+            })
+            .collect();
+        unreadable.sort_by(|a, b| a.0.cmp(&b.0));
+        Ok(unreadable)
+    }
 }
 
 pub struct FakeEventHub;

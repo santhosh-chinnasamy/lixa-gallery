@@ -43,6 +43,7 @@
   } from '$lib/viewerZoom';
   import Filename from './Filename.svelte';
   import Flag from '@lucide/svelte/icons/flag';
+  import CircleAlert from '@lucide/svelte/icons/circle-alert';
   import X from '@lucide/svelte/icons/x';
   import Info from '@lucide/svelte/icons/info';
   import ImageModalControls from './ImageModalControls.svelte';
@@ -88,6 +89,9 @@
       : 'unflagged',
   );
   const fileName = $derived(selectedImage?.metadata.name);
+  let unreadableReason = $derived(
+    selectedImage?.unreadable_reason?.trim() || null,
+  );
 
   // Modal and Image states
   let isSlideshowOpen = $state(false);
@@ -355,6 +359,7 @@
     indicesToPreload.forEach((index) => {
       const photo = photoSource[index];
       if (!photo || preloadedImages.has(photo.path)) return;
+      if (photo.unreadable_reason?.trim()) return;
 
       const warm = (raw: string | null) => {
         if (!raw || preloadedImages.has(photo.path)) return;
@@ -714,6 +719,13 @@
       name: photo.metadata.name,
       path: photo.path.slice(0, 80),
     });
+    if (unreadableReason) {
+      viewerSrc = '';
+      blurSrc = null;
+      imageLoaded = false;
+      imageError = false;
+      return;
+    }
     let cancelled = false;
     let revokeViewer = () => {};
     let swapTimer: ReturnType<typeof setTimeout> | undefined;
@@ -913,8 +925,32 @@
           </div>
         {/if}
 
+        <!-- Unreadable file state -->
+        {#if unreadableReason}
+          <div class="absolute inset-0 flex items-center justify-center p-6">
+            <div
+              class="flex max-w-md flex-col items-center gap-2 rounded-md border border-border bg-[var(--lx-bg-chrome)] px-6 py-4 text-center text-[var(--lx-fg)]"
+            >
+              <CircleAlert
+                size={22}
+                class="text-[var(--lx-fg-muted)]"
+                aria-hidden="true"
+              />
+              <div class="text-base font-medium">
+                {t('viewer.unreadableImage')}
+              </div>
+              <div class="break-all text-sm text-[var(--lx-fg-muted)]">
+                {fileName}
+              </div>
+              <div class="break-words text-sm text-[var(--lx-fg-muted)]">
+                {unreadableReason}
+              </div>
+            </div>
+          </div>
+        {/if}
+
         <!-- Error state -->
-        {#if !viewerSrc || imageError}
+        {#if !unreadableReason && (!viewerSrc || imageError)}
           <div class="absolute inset-0 flex items-center justify-center">
             <div
               class="rounded-md border border-border bg-[var(--lx-bg-chrome)] px-6 py-4 text-center text-[var(--lx-fg)]"
@@ -1222,7 +1258,9 @@
           onStartSlideshow={() => (isSlideshowOpen = true)}
         />
 
-        <div class="flex items-center justify-center gap-2">
+        <div
+          class="flex items-center justify-center gap-2 rounded-md bg-black/65 px-2.5 py-1 text-white backdrop-blur-sm"
+        >
           <Filename name={fileName} />
           {#if cullFlag === 'picked'}
             <span class="mt-2 text-xs font-medium text-[var(--lx-pick)]"

@@ -50,6 +50,10 @@ impl GalleryService {
         &self.scheduler
     }
 
+    pub async fn list_unreadable_photos(&self) -> Result<Vec<(String, String)>> {
+        self.photo_repo.list_unreadable_photos().await
+    }
+
     pub async fn scan_folder(
         &self,
         folder: &str,

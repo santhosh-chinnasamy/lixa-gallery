@@ -23,6 +23,7 @@ export interface PhotoMetadata {
   preview_path?: string;
   exif?: ExifInfo;
   is_raw?: boolean;
+  unreadable_reason?: string | null;
 }
 
 /** Return value of `scan_folder`. */
