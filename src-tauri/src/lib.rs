@@ -5,7 +5,50 @@ use tauri::Manager;
 
 pub mod asset_serve;
 pub mod logging;
+pub mod media_server;
 pub mod tauri_api;
+
+struct TauriMediaGenerator {
+    app_handle: tauri::AppHandle,
+}
+
+impl media_server::MediaGenerator for TauriMediaGenerator {
+    fn ensure_thumbnail(
+        &self,
+        original: std::path::PathBuf,
+        thumb_dir: std::path::PathBuf,
+    ) -> media_server::BoxFuture<'static, Result<std::path::PathBuf, String>> {
+        let app_handle = self.app_handle.clone();
+        Box::pin(async move {
+            let state = app_handle.state::<AppState>();
+            let thumb_dir = thumb_dir.to_string_lossy().into_owned();
+            state
+                .gallery
+                .get_or_create_thumbnail(&original, &thumb_dir)
+                .await
+                .map(std::path::PathBuf::from)
+                .map_err(|err| err.to_string())
+        })
+    }
+
+    fn ensure_preview(
+        &self,
+        original: std::path::PathBuf,
+        thumb_dir: std::path::PathBuf,
+    ) -> media_server::BoxFuture<'static, Result<std::path::PathBuf, String>> {
+        let app_handle = self.app_handle.clone();
+        Box::pin(async move {
+            let state = app_handle.state::<AppState>();
+            let thumb_dir = thumb_dir.to_string_lossy().into_owned();
+            state
+                .gallery
+                .get_or_create_preview(&original, &thumb_dir)
+                .await
+                .map(std::path::PathBuf::from)
+                .map_err(|err| err.to_string())
+        })
+    }
+}
 
 fn webp_response(status: u16, body: Vec<u8>) -> tauri::http::Response<Vec<u8>> {
     let mut response = tauri::http::Response::builder().status(status);
@@ -228,7 +271,8 @@ pub fn run() {
             commands::ensure_thumbnail_path,
             commands::ensure_preview_path,
             commands::preview_is_cached,
-            commands::warm_preview
+            commands::warm_preview,
+            commands::get_media_server_info
         ])
         .setup(|app| {
             let app_handle = app.handle().clone();
@@ -314,13 +358,37 @@ pub fn run() {
                     initial_roots.push(thumbnail_path.clone());
                 }
 
+                let allowed_roots = std::sync::Arc::new(std::sync::RwLock::new(initial_roots));
+                let media_server_handle = std::sync::Arc::new(std::sync::RwLock::new(None));
                 app_handle.manage(AppState {
                     gallery,
                     favourite,
                     thumbnail_path: thumbnail_path.to_string_lossy().to_string(),
                     export_cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
-                    allowed_roots: std::sync::Arc::new(std::sync::RwLock::new(initial_roots)),
+                    allowed_roots: std::sync::Arc::clone(&allowed_roots),
+                    media_server: std::sync::Arc::clone(&media_server_handle),
                 });
+
+                let media_generator = std::sync::Arc::new(TauriMediaGenerator {
+                    app_handle: app_handle.clone(),
+                });
+                match crate::media_server::start(
+                    std::sync::Arc::clone(&allowed_roots),
+                    thumbnail_path.clone(),
+                    media_generator,
+                )
+                .await
+                {
+                    Ok(handle) => {
+                        let mut slot = media_server_handle
+                            .write()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        *slot = Some(handle);
+                    }
+                    Err(err) => {
+                        log::error!("Could not start media server: {err}");
+                    }
+                }
 
                 let state = app_handle.state::<AppState>();
                 state.allow_root(Some(&app_handle), &thumbnail_path);

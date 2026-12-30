@@ -15,6 +15,9 @@ pub struct AppState {
     /// Seeded with the thumbnail cache and extended from trusted UI actions
     /// (folder scans, SQLite workspaces/favourites), never arbitrary tree reads.
     pub allowed_roots: Arc<RwLock<Vec<PathBuf>>>,
+    /// Live loopback media server handle, kept for the app lifetime so it shuts
+    /// down cleanly when `AppState` is dropped.
+    pub media_server: Arc<RwLock<Option<crate::media_server::MediaServerHandle>>>,
 }
 
 impl AppState {

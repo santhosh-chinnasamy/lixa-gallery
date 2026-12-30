@@ -2813,6 +2813,7 @@ dependencies = [
  "dirs 6.0.0",
  "futures",
  "gallery-core",
+ "getrandom 0.3.3",
  "infra",
  "log",
  "percent-encoding",

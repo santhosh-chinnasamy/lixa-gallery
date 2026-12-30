@@ -309,6 +309,21 @@ pub async fn ensure_thumbnail_path(
         .map_err(|err| err.to_string())
 }
 
+/// Return the loopback media server base URL and port when it is running.
+#[tauri::command]
+pub fn get_media_server_info(
+    state: State<'_, AppState>,
+) -> Result<crate::media_server::MediaServerInfo, String> {
+    let guard = state
+        .media_server
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard
+        .as_ref()
+        .map(|handle| handle.info().clone())
+        .ok_or_else(|| "Media server is not running".to_string())
+}
+
 /// Is the viewer-sized WebP for this original already on disk?
 ///
 /// The viewer uses this to paint the cached preview immediately and defer the
