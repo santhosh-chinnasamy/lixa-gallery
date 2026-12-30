@@ -179,17 +179,22 @@ function lixaMediaPlugin(allowedRoots) {
 
 const shareRoot = path.join(home, '.local/share');
 const picturesRoot = path.join(home, 'Pictures');
+const downloadsRoot = path.join(home, 'Downloads');
+const desktopRoot = path.join(home, 'Desktop');
 // Extra library roots for `__lixa_asset__` during development.
 const extraRoots = (process.env.LIXA_ASSET_ROOTS ?? '')
   .split(path.delimiter)
   .filter(Boolean);
+// Default roots include Downloads/Desktop (common gallery locations) when
+// home is set; empty home yields no default roots.
+const mediaRoots = [
+  ...(home ? [shareRoot, picturesRoot, downloadsRoot, desktopRoot] : []),
+  ...extraRoots,
+];
 
 // https://vitejs.dev/config/
 export default defineConfig(async () => ({
-  plugins: [
-    lixaMediaPlugin([shareRoot, picturesRoot, ...extraRoots]),
-    sveltekit(),
-  ],
+  plugins: [lixaMediaPlugin(mediaRoots), sveltekit()],
 
   clearScreen: false,
   server: {
@@ -207,7 +212,7 @@ export default defineConfig(async () => ({
       ignored: ['**/src-tauri/**'],
     },
     fs: {
-      allow: [path.resolve('.'), shareRoot, picturesRoot, ...extraRoots],
+      allow: [path.resolve('.'), ...mediaRoots],
     },
   },
   resolve: {
