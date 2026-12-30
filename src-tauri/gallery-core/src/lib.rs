@@ -1,4 +1,5 @@
 pub mod benchmark;
+pub mod disk_space;
 pub mod events;
 pub mod formats;
 pub mod fs;
