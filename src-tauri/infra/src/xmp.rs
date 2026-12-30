@@ -15,44 +15,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-/// How a photo's sidecar file is named.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SidecarNaming {
-    /// `IMG_0001.CR3` -> `IMG_0001.xmp` (Lightroom Classic and Camera Raw).
-    #[default]
-    Lightroom,
-    /// `IMG_0001.CR3` -> `IMG_0001.CR3.xmp` (darktable).
-    Darktable,
-}
-
-impl SidecarNaming {
-    fn other(self) -> Self {
-        match self {
-            Self::Lightroom => Self::Darktable,
-            Self::Darktable => Self::Lightroom,
-        }
-    }
-}
-
-/// Sidecar metadata owned by lixa-gallery.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct XmpMetadata {
-    pub pick: CullFlag,
-    /// Star rating in `0..=5`; `None` means no rating written.
-    pub rating: Option<u8>,
-    /// Colour label, e.g. `Red`, `Yellow`, `Green`, `Blue`, `Purple`.
-    pub label: Option<String>,
-}
-
-impl Default for XmpMetadata {
-    fn default() -> Self {
-        Self {
-            pick: CullFlag::Unflagged,
-            rating: None,
-            label: None,
-        }
-    }
-}
+pub use gallery_core::xmp::{SidecarNaming, XmpMetadata, XmpSidecarStore};
 
 /// Path of the sidecar for `photo_path` using the requested naming style.
 pub fn sidecar_path_for(photo_path: &Path, naming: SidecarNaming) -> PathBuf {
@@ -719,6 +682,28 @@ pub fn write_sidecar(
     let merged = merge_xmp(existing.as_deref(), update);
     write_atomic(&destination, merged.as_bytes())?;
     Ok(destination)
+}
+
+/// Filesystem-backed [`XmpSidecarStore`] using the pure-Rust XMP engine.
+pub struct FsXmpSidecarStore;
+
+impl XmpSidecarStore for FsXmpSidecarStore {
+    fn find_existing(&self, photo_path: &Path, preferred: SidecarNaming) -> Option<PathBuf> {
+        find_existing_sidecar(photo_path, preferred)
+    }
+
+    fn read(&self, photo_path: &Path, preferred: SidecarNaming) -> Result<Option<XmpMetadata>> {
+        read_sidecar(photo_path, preferred)
+    }
+
+    fn write(
+        &self,
+        photo_path: &Path,
+        naming: SidecarNaming,
+        update: &XmpMetadata,
+    ) -> Result<PathBuf> {
+        write_sidecar(photo_path, naming, update)
+    }
 }
 
 #[cfg(test)]

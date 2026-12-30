@@ -464,3 +464,42 @@ pub async fn get_disk_free_space(
     .map_err(|err| format!("Disk space check failed: {err}"))?
     .map_err(|err| err.to_string())
 }
+
+#[tauri::command]
+pub async fn sync_photo_xmp(
+    state: State<'_, AppState>,
+    path: String,
+    naming: Option<gallery_core::xmp::SidecarNaming>,
+) -> Result<String, String> {
+    state
+        .xmp
+        .sync_photo_to_xmp(&path, naming.unwrap_or_default())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn import_folder_xmp(
+    state: State<'_, AppState>,
+    folder: String,
+    naming: Option<gallery_core::xmp::SidecarNaming>,
+) -> Result<gallery_core::xmp::XmpImportReport, String> {
+    state
+        .xmp
+        .import_folder_xmp(&folder, naming.unwrap_or_default())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn export_folder_xmp(
+    state: State<'_, AppState>,
+    folder: String,
+    naming: Option<gallery_core::xmp::SidecarNaming>,
+) -> Result<gallery_core::xmp::XmpExportReport, String> {
+    state
+        .xmp
+        .export_folder_xmp(&folder, naming.unwrap_or_default())
+        .await
+        .map_err(|e| e.to_string())
+}
