@@ -40,6 +40,15 @@ All of this stays in the app's local data/log directories on your computer
 Your original photos are never modified in place by browsing. Export copies
 or moves files to a folder you pick.
 
+### Local media server
+
+To show your opened photos in the app window, Lixa Gallery runs a local-only
+HTTP server bound strictly to `127.0.0.1` on an ephemeral (temporary) port.
+Each session uses a random per-session token in the local URLs solely so the
+app window can stream the images and thumbnails you opened. The server is
+never exposed to your network and nothing is uploaded through it. Session
+tokens are always scrubbed from diagnostic reports.
+
 ## Diagnostic report (#121)
 
 Settings → Diagnostics & Troubleshooting → **Copy Diagnostic Report** builds
