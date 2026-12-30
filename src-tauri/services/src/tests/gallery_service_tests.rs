@@ -1,6 +1,6 @@
 use super::fakes::*;
 use crate::gallery_service::GalleryService;
-use gallery_core::models::{FileMetadata, LoadingMode};
+use gallery_core::models::{FileMetadata, GalleryError, LoadingMode, PhotoMetadata};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -402,6 +402,7 @@ impl gallery_core::image::ImageProcessor for ColdRawPreviewProcessor {
             preview_path: Some("/thumbs/raw-preview.webp".to_string()),
             exif: None,
             is_raw: true,
+            unreadable_reason: None,
         })
     }
 
@@ -453,4 +454,491 @@ async fn cold_raw_preview_uses_materialization_not_raw_image_open() {
         .await
         .expect("cold RAW must render through materialization");
     assert_eq!(preview, "/thumbs/raw-preview.webp");
+}
+
+struct ScanFs {
+    files: Mutex<Vec<(PathBuf, FileMetadata)>>,
+    stat_failures: Vec<PathBuf>,
+    bump_generation_on_stat: Mutex<Option<gallery_core::work_scheduler::ImageWorkScheduler>>,
+}
+
+#[async_trait::async_trait]
+impl gallery_core::fs::FileSystem for ScanFs {
+    async fn get_file_metadata(&self, path: &Path) -> gallery_core::models::Result<FileMetadata> {
+        let bump = self.bump_generation_on_stat.lock().unwrap().take();
+        if let Some(scheduler) = bump {
+            scheduler.begin_generation().await;
+        }
+        if self.stat_failures.iter().any(|failure| failure == path) {
+            return Err(GalleryError::Io(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "permission denied",
+            )));
+        }
+        let files = self.files.lock().unwrap();
+        files
+            .iter()
+            .find(|(listed, _)| listed == path)
+            .map(|(_, metadata)| metadata.clone())
+            .ok_or_else(|| {
+                GalleryError::Io(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "not found",
+                ))
+            })
+    }
+
+    async fn list_images_in_dir(&self, dir: &Path) -> gallery_core::models::Result<Vec<PathBuf>> {
+        let files = self.files.lock().unwrap();
+        Ok(files
+            .iter()
+            .filter(|(path, _)| path.parent() == Some(dir))
+            .filter(|(path, _)| path.extension().is_some())
+            .map(|(path, _)| path.clone())
+            .collect())
+    }
+
+    async fn list_subfolders(&self, _dir: &Path) -> gallery_core::models::Result<Vec<PathBuf>> {
+        Ok(Vec::new())
+    }
+
+    async fn file_len(&self, _path: &Path) -> gallery_core::models::Result<u64> {
+        Ok(0)
+    }
+
+    async fn sync_file(&self, _path: &Path) -> gallery_core::models::Result<()> {
+        Ok(())
+    }
+
+    async fn remove_file(&self, _path: &Path) -> gallery_core::models::Result<()> {
+        Ok(())
+    }
+
+    async fn copy(&self, _from: &Path, _to: &Path) -> gallery_core::models::Result<u64> {
+        Ok(0)
+    }
+
+    async fn rename(&self, _from: &Path, _to: &Path) -> gallery_core::models::Result<()> {
+        Ok(())
+    }
+
+    async fn canonicalize(&self, path: &Path) -> gallery_core::models::Result<PathBuf> {
+        Ok(path.to_path_buf())
+    }
+
+    async fn create_dir_all(&self, _path: &Path) -> gallery_core::models::Result<()> {
+        Ok(())
+    }
+
+    async fn list_dir_names(
+        &self,
+        _dir: &Path,
+    ) -> gallery_core::models::Result<Vec<std::ffi::OsString>> {
+        Ok(Vec::new())
+    }
+
+    async fn copy_exclusive(&self, _from: &Path, _to: &Path) -> gallery_core::models::Result<u64> {
+        Ok(0)
+    }
+
+    async fn rename_exclusive(&self, _from: &Path, _to: &Path) -> gallery_core::models::Result<()> {
+        Ok(())
+    }
+}
+
+struct TestProcessor {
+    failing: Mutex<Vec<String>>,
+    convert_calls: Mutex<usize>,
+}
+
+impl TestProcessor {
+    fn new(failing: &[&str]) -> Self {
+        Self {
+            failing: Mutex::new(failing.iter().map(|path| (*path).to_string()).collect()),
+            convert_calls: Mutex::new(0),
+        }
+    }
+
+    fn set_failing(&self, failing: &[&str]) {
+        *self.failing.lock().unwrap() = failing.iter().map(|path| (*path).to_string()).collect();
+    }
+
+    fn convert_count(&self) -> usize {
+        *self.convert_calls.lock().unwrap()
+    }
+}
+
+#[async_trait::async_trait]
+impl gallery_core::image::ImageProcessor for TestProcessor {
+    async fn convert_image(
+        &self,
+        path: &Path,
+        thumb_dir: &str,
+    ) -> gallery_core::models::Result<PhotoMetadata> {
+        *self.convert_calls.lock().unwrap() += 1;
+        let path_str = path.to_string_lossy().to_string();
+        if self
+            .failing
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|failing| failing == &path_str)
+        {
+            return Err(GalleryError::Image(format!(
+                "failed to decode {path_str}: corrupt header"
+            )));
+        }
+        FakeImageProcessor.convert_image(path, thumb_dir).await
+    }
+
+    async fn read_exif(
+        &self,
+        path: &Path,
+    ) -> gallery_core::models::Result<Option<gallery_core::models::ExifInfo>> {
+        FakeImageProcessor.read_exif(path).await
+    }
+
+    async fn ensure_decoded_preview(
+        &self,
+        source: &Path,
+        cache_dir: &Path,
+    ) -> gallery_core::models::Result<PathBuf> {
+        FakeImageProcessor
+            .ensure_decoded_preview(source, cache_dir)
+            .await
+    }
+}
+
+fn file_entry(path: &str, modified: u64, size: u64) -> (PathBuf, FileMetadata) {
+    let name = Path::new(path)
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    (
+        PathBuf::from(path),
+        FileMetadata {
+            name,
+            modified,
+            created: modified,
+            size,
+        },
+    )
+}
+
+fn scan_fs(files: Vec<(PathBuf, FileMetadata)>, stat_failures: Vec<PathBuf>) -> Arc<ScanFs> {
+    Arc::new(ScanFs {
+        files: Mutex::new(files),
+        stat_failures,
+        bump_generation_on_stat: Mutex::new(None),
+    })
+}
+
+#[tokio::test]
+async fn sync_scan_keeps_valid_stat_failed_and_decode_failed_files() {
+    let fs = scan_fs(
+        vec![
+            file_entry("/pics/good.jpg", 10, 100),
+            file_entry("/pics/unreadable-stat.jpg", 10, 50),
+            file_entry("/pics/corrupt.jpg", 10, 70),
+        ],
+        vec![PathBuf::from("/pics/unreadable-stat.jpg")],
+    );
+    let repo = Arc::new(FakePhotoRepository {
+        photos: Mutex::new(vec![]),
+    });
+    let processor = Arc::new(TestProcessor::new(&["/pics/corrupt.jpg"]));
+    let service = GalleryService::new(
+        repo.clone(),
+        processor,
+        fs,
+        Arc::new(FakeBenchmarkLogger),
+        tokio::runtime::Handle::current(),
+        Arc::new(FakeEventHub),
+    );
+
+    let results = service
+        .scan_folder("/pics", "/thumbs", LoadingMode::Sync)
+        .await
+        .unwrap();
+
+    assert_eq!(results.photos.len(), 3);
+
+    let good = results
+        .photos
+        .iter()
+        .find(|photo| photo.path == "/pics/good.jpg")
+        .unwrap();
+    assert!(good.unreadable_reason.is_none());
+    assert_eq!(good.thumbnail_path, "thumb");
+
+    let stat_failed = results
+        .photos
+        .iter()
+        .find(|photo| photo.path == "/pics/unreadable-stat.jpg")
+        .unwrap();
+    let stat_reason = stat_failed
+        .unreadable_reason
+        .as_deref()
+        .expect("stat failure reason");
+    assert!(stat_reason.contains("permission denied"), "{stat_reason}");
+    assert_eq!(stat_failed.metadata.name, "unreadable-stat.jpg");
+    assert_eq!(stat_failed.metadata.modified, 0);
+    assert_eq!(stat_failed.metadata.size, 0);
+    assert!(stat_failed.thumbnail_path.is_empty());
+
+    let decode_failed = results
+        .photos
+        .iter()
+        .find(|photo| photo.path == "/pics/corrupt.jpg")
+        .unwrap();
+    let decode_reason = decode_failed
+        .unreadable_reason
+        .as_deref()
+        .expect("decode failure reason");
+    assert!(decode_reason.contains("corrupt header"), "{decode_reason}");
+    assert!(decode_failed.thumbnail_path.is_empty());
+
+    let persisted = repo.photos.lock().unwrap();
+    assert_eq!(persisted.len(), 3);
+    let persisted_stat = persisted
+        .iter()
+        .find(|photo| photo.path == "/pics/unreadable-stat.jpg")
+        .unwrap();
+    assert_eq!(
+        persisted_stat.unreadable_reason.as_deref(),
+        Some(stat_reason)
+    );
+    let persisted_decode = persisted
+        .iter()
+        .find(|photo| photo.path == "/pics/corrupt.jpg")
+        .unwrap();
+    assert_eq!(
+        persisted_decode.unreadable_reason.as_deref(),
+        Some(decode_reason)
+    );
+}
+
+#[tokio::test]
+async fn lazy_scan_persists_and_emits_unreadable_decode_failures() {
+    let fs = scan_fs(
+        vec![
+            file_entry("/pics/good.jpg", 1, 10),
+            file_entry("/pics/corrupt.jpg", 2, 20),
+        ],
+        vec![],
+    );
+    let repo = Arc::new(FakePhotoRepository {
+        photos: Mutex::new(vec![]),
+    });
+    let events = Arc::new(RecordingEventHub {
+        photos: Mutex::new(vec![]),
+    });
+    let processor = Arc::new(TestProcessor::new(&["/pics/corrupt.jpg"]));
+    let service = GalleryService::new(
+        repo.clone(),
+        processor,
+        fs,
+        Arc::new(FakeBenchmarkLogger),
+        tokio::runtime::Handle::current(),
+        events.clone(),
+    );
+
+    let results = service
+        .scan_folder("/pics", "/thumbs", LoadingMode::Lazy)
+        .await
+        .unwrap();
+    assert_eq!(results.photos.len(), 2);
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    loop {
+        let done = {
+            let photos = repo.photos.lock().unwrap();
+            let corrupt = photos.iter().any(|photo| {
+                photo.path == "/pics/corrupt.jpg" && photo.unreadable_reason.is_some()
+            });
+            let good = photos.iter().any(|photo| {
+                photo.path == "/pics/good.jpg"
+                    && photo.unreadable_reason.is_none()
+                    && photo.thumbnail_path == "thumb"
+            });
+            corrupt && good
+        };
+        if done {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "background work did not persist expected photos"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+
+    {
+        let persisted = repo.photos.lock().unwrap();
+        let corrupt = persisted
+            .iter()
+            .find(|photo| photo.path == "/pics/corrupt.jpg")
+            .unwrap();
+        assert!(corrupt
+            .unreadable_reason
+            .as_deref()
+            .unwrap()
+            .contains("corrupt header"));
+        assert!(corrupt.thumbnail_path.is_empty());
+        let good = persisted
+            .iter()
+            .find(|photo| photo.path == "/pics/good.jpg")
+            .unwrap();
+        assert!(good.unreadable_reason.is_none());
+        assert_eq!(good.thumbnail_path, "thumb");
+    }
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    loop {
+        {
+            let emitted = events.photos.lock().unwrap();
+            let saw_bad = emitted.iter().any(|photo| {
+                photo.path == "/pics/corrupt.jpg" && photo.unreadable_reason.is_some()
+            });
+            let saw_good = emitted
+                .iter()
+                .any(|photo| photo.path == "/pics/good.jpg" && photo.unreadable_reason.is_none());
+            if saw_bad && saw_good {
+                break;
+            }
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "background work did not emit expected photos"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test]
+async fn unchanged_cached_unreadable_file_does_not_redecode() {
+    let fs = scan_fs(vec![file_entry("/pics/broken.jpg", 100, 500)], vec![]);
+    let repo = Arc::new(FakePhotoRepository {
+        photos: Mutex::new(vec![PhotoMetadata {
+            metadata: FileMetadata {
+                name: "broken.jpg".to_string(),
+                modified: 100,
+                created: 100,
+                size: 500,
+            },
+            thumbnail_path: String::new(),
+            path: "/pics/broken.jpg".to_string(),
+            sidecar_path: None,
+            preview_path: None,
+            exif: None,
+            is_raw: false,
+            unreadable_reason: Some("corrupt header".to_string()),
+        }]),
+    });
+    let processor = Arc::new(TestProcessor::new(&["/pics/broken.jpg"]));
+    let service = GalleryService::new(
+        repo.clone(),
+        processor.clone(),
+        fs,
+        Arc::new(FakeBenchmarkLogger),
+        tokio::runtime::Handle::current(),
+        Arc::new(FakeEventHub),
+    );
+
+    let results = service
+        .scan_folder("/pics", "/thumbs", LoadingMode::Sync)
+        .await
+        .unwrap();
+
+    assert_eq!(results.photos.len(), 1);
+    assert_eq!(
+        results.photos[0].unreadable_reason.as_deref(),
+        Some("corrupt header")
+    );
+    assert_eq!(processor.convert_count(), 0);
+    let persisted = repo.photos.lock().unwrap();
+    assert_eq!(persisted.len(), 1);
+    assert_eq!(
+        persisted[0].unreadable_reason.as_deref(),
+        Some("corrupt header")
+    );
+}
+
+#[tokio::test]
+async fn changed_unreadable_file_is_retried_and_clears_reason() {
+    let fs = scan_fs(vec![file_entry("/pics/repair.jpg", 100, 500)], vec![]);
+    let repo = Arc::new(FakePhotoRepository {
+        photos: Mutex::new(vec![]),
+    });
+    let processor = Arc::new(TestProcessor::new(&["/pics/repair.jpg"]));
+    let service = GalleryService::new(
+        repo.clone(),
+        processor.clone(),
+        fs.clone(),
+        Arc::new(FakeBenchmarkLogger),
+        tokio::runtime::Handle::current(),
+        Arc::new(FakeEventHub),
+    );
+
+    let first = service
+        .scan_folder("/pics", "/thumbs", LoadingMode::Sync)
+        .await
+        .unwrap();
+    assert_eq!(first.photos.len(), 1);
+    assert!(first.photos[0]
+        .unreadable_reason
+        .as_deref()
+        .unwrap()
+        .contains("corrupt header"));
+    assert!(repo.photos.lock().unwrap()[0].unreadable_reason.is_some());
+
+    // The file is repaired: mtime changes and decoding now succeeds.
+    fs.files.lock().unwrap()[0].1.modified = 200;
+    processor.set_failing(&[]);
+
+    let second = service
+        .scan_folder("/pics", "/thumbs", LoadingMode::Sync)
+        .await
+        .unwrap();
+    assert_eq!(second.photos.len(), 1);
+    assert!(second.photos[0].unreadable_reason.is_none());
+    assert_eq!(second.photos[0].thumbnail_path, "thumb");
+    assert_eq!(processor.convert_count(), 2);
+
+    let persisted = repo.photos.lock().unwrap();
+    assert_eq!(persisted.len(), 1);
+    assert!(persisted[0].unreadable_reason.is_none());
+}
+
+#[tokio::test]
+async fn cancelled_sync_scan_does_not_record_unreadable_reason() {
+    let fs = scan_fs(vec![file_entry("/pics/late.jpg", 10, 100)], vec![]);
+    let repo = Arc::new(FakePhotoRepository {
+        photos: Mutex::new(vec![]),
+    });
+    let processor = Arc::new(TestProcessor::new(&[]));
+    let service = GalleryService::new(
+        repo.clone(),
+        processor.clone(),
+        fs.clone(),
+        Arc::new(FakeBenchmarkLogger),
+        tokio::runtime::Handle::current(),
+        Arc::new(FakeEventHub),
+    );
+
+    // Simulate a folder switch between scanning and scheduling decode work.
+    *fs.bump_generation_on_stat.lock().unwrap() = Some(service.scheduler().clone());
+
+    let result = service
+        .scan_folder("/pics", "/thumbs", LoadingMode::Sync)
+        .await;
+
+    assert!(matches!(result, Err(GalleryError::Cancelled)));
+    assert_eq!(processor.convert_count(), 0);
+    let persisted = repo.photos.lock().unwrap();
+    assert!(persisted.is_empty());
+    assert!(persisted
+        .iter()
+        .all(|photo| photo.unreadable_reason.is_none()));
 }

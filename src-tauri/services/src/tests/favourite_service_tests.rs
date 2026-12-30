@@ -63,6 +63,7 @@ async fn test_get_favourite_photos_and_groups() {
             preview_path: None,
             exif: None,
             is_raw: false,
+            unreadable_reason: None,
         }]),
     });
     let workspace_repo = Arc::new(FakeWorkspaceRepository {

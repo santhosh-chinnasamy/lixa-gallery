@@ -135,6 +135,10 @@ pub struct PhotoMetadata {
     pub exif: Option<ExifInfo>,
     #[serde(default)]
     pub is_raw: bool,
+    /// Set when stat/decode failed so the UI can show a quiet unreadable tile
+    /// without aborting the folder scan or re-decoding the file on every open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unreadable_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -286,6 +290,7 @@ mod tests {
             preview_path: None,
             exif: None,
             is_raw: false,
+            unreadable_reason: None,
         };
 
         let json = serde_json::to_string(&metadata).unwrap();
@@ -295,6 +300,7 @@ mod tests {
         assert_eq!(deserialized.path, "/home/user/test.jpg");
         assert!(deserialized.exif.is_none());
         assert!(!deserialized.is_raw);
+        assert!(deserialized.unreadable_reason.is_none());
     }
 
     #[test]
@@ -309,6 +315,42 @@ mod tests {
         assert!(photo.preview_path.is_none());
         assert!(photo.exif.is_none());
         assert!(!photo.is_raw);
+        assert!(photo.unreadable_reason.is_none());
+    }
+
+    #[test]
+    fn photo_metadata_unreadable_reason_round_trips() {
+        let metadata = PhotoMetadata {
+            metadata: FileMetadata {
+                name: "broken.jpg".to_string(),
+                modified: 1,
+                created: 1,
+                size: 0,
+            },
+            thumbnail_path: String::new(),
+            path: "/home/user/broken.jpg".to_string(),
+            sidecar_path: None,
+            preview_path: None,
+            exif: None,
+            is_raw: false,
+            unreadable_reason: Some("truncated header".to_string()),
+        };
+
+        let json = serde_json::to_string(&metadata).unwrap();
+        let deserialized: PhotoMetadata = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            deserialized.unreadable_reason.as_deref(),
+            Some("truncated header")
+        );
+
+        let cleared = PhotoMetadata {
+            unreadable_reason: None,
+            ..metadata
+        };
+        let json = serde_json::to_string(&cleared).unwrap();
+        assert!(!json.contains("unreadable_reason"));
+        let deserialized: PhotoMetadata = serde_json::from_str(&json).unwrap();
+        assert!(deserialized.unreadable_reason.is_none());
     }
 
     #[test]

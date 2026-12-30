@@ -3,7 +3,9 @@ use gallery_core::events::EventHub;
 use gallery_core::formats::{group_raw_jpeg_pairs, is_raw_path};
 use gallery_core::fs::FileSystem;
 use gallery_core::image::ImageProcessor;
-use gallery_core::models::{FolderNode, FolderScanResult, LoadingMode, PhotoMetadata, Result};
+use gallery_core::models::{
+    FileMetadata, FolderNode, FolderScanResult, LoadingMode, PhotoMetadata, Result,
+};
 use gallery_core::repos::{CachedPhotoRecord, PhotoRepository};
 use gallery_core::thumbnail_cache::stored_thumbnail_is_current;
 use gallery_core::work::{StaleCheck, WorkKey, WorkPriority};
@@ -92,7 +94,7 @@ impl GalleryService {
                 needs_exif: bool,
             },
             NeedsProcessing(PhotoMetadata),
-            Failed,
+            Failed(PhotoMetadata),
         }
 
         let mut needs_processing = Vec::new();
@@ -108,23 +110,38 @@ impl GalleryService {
                     .sidecar
                     .map(|path| path.to_string_lossy().into_owned());
                 let path_str = file_path.to_string_lossy().to_string();
-                let Ok(current_metadata) = fs_ref.get_file_metadata(&file_path).await else {
-                    log::warn!("Skipping file during scan: {path_str}");
-                    return MetaResult::Failed;
-                };
                 let is_raw = is_raw_path(&file_path);
+                let current_metadata = match fs_ref.get_file_metadata(&file_path).await {
+                    Ok(metadata) => metadata,
+                    Err(err) => {
+                        let reason = format_unreadable_reason(&err);
+                        log::warn!("Unreadable file during scan ({path_str}): {reason}");
+                        let name = file_path
+                            .file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| path_str.clone());
+                        return MetaResult::Failed(PhotoMetadata {
+                            metadata: FileMetadata {
+                                name,
+                                modified: 0,
+                                created: 0,
+                                size: 0,
+                            },
+                            thumbnail_path: String::new(),
+                            path: path_str,
+                            sidecar_path: sidecar,
+                            preview_path: None,
+                            exif: None,
+                            is_raw,
+                            unreadable_reason: Some(reason),
+                        });
+                    }
+                };
 
                 if let Some(record) = db_lookup_ref.get(&path_str) {
-                    let thumb_ready = thumbnail_is_ready(
-                        &path_str,
-                        &record.thumbnail_path,
-                        record.mtime,
-                        record.size,
-                    );
-                    if current_metadata.modified as i64 == record.mtime
-                        && current_metadata.size as i64 == record.size
-                        && thumb_ready
-                    {
+                    let same_identity = current_metadata.modified as i64 == record.mtime
+                        && current_metadata.size as i64 == record.size;
+                    if record.unreadable_reason.is_some() && same_identity {
                         let photo = PhotoMetadata {
                             metadata: current_metadata,
                             thumbnail_path: record.thumbnail_path.clone(),
@@ -133,6 +150,31 @@ impl GalleryService {
                             preview_path: record.preview_path.clone(),
                             exif: record.exif.clone(),
                             is_raw,
+                            unreadable_reason: record.unreadable_reason.clone(),
+                        };
+                        let persist = record.sidecar_path != sidecar;
+                        return MetaResult::Cached {
+                            photo,
+                            persist,
+                            needs_exif: false,
+                        };
+                    }
+                    let thumb_ready = thumbnail_is_ready(
+                        &path_str,
+                        &record.thumbnail_path,
+                        record.mtime,
+                        record.size,
+                    );
+                    if same_identity && thumb_ready {
+                        let photo = PhotoMetadata {
+                            metadata: current_metadata,
+                            thumbnail_path: record.thumbnail_path.clone(),
+                            path: path_str,
+                            sidecar_path: sidecar.clone(),
+                            preview_path: record.preview_path.clone(),
+                            exif: record.exif.clone(),
+                            is_raw,
+                            unreadable_reason: None,
                         };
                         let persist = record.sidecar_path != sidecar;
                         let needs_exif = record.exif.is_none();
@@ -152,6 +194,7 @@ impl GalleryService {
                     preview_path: None,
                     exif: None,
                     is_raw,
+                    unreadable_reason: None,
                 })
             })
             .buffer_unordered(32);
@@ -172,7 +215,10 @@ impl GalleryService {
                     all_photos.push(photo);
                 }
                 MetaResult::NeedsProcessing(photo) => needs_processing.push(photo),
-                MetaResult::Failed => {}
+                MetaResult::Failed(photo) => {
+                    pending_writes.push(photo.clone());
+                    all_photos.push(photo);
+                }
             }
         }
 
@@ -225,16 +271,21 @@ impl GalleryService {
                         );
                         let sidecar = photo.sidecar_path.clone();
                         let is_raw = photo.is_raw;
+                        let metadata = photo.metadata.clone();
                         let path = photo.path.clone();
+                        let job_path = path.clone();
                         let stale = scheduler.stale_check(generation);
                         match scheduler
                             .run(WorkPriority::Background, key, generation, move || {
                                 let processor = processor.clone();
                                 let thumb_path = thumb_path.clone();
-                                let path = path.clone();
                                 async move {
                                     processor
-                                        .convert_image_tracked(Path::new(&path), &thumb_path, stale)
+                                        .convert_image_tracked(
+                                            Path::new(&job_path),
+                                            &thumb_path,
+                                            stale,
+                                        )
                                         .await
                                 }
                             })
@@ -243,9 +294,26 @@ impl GalleryService {
                             Ok(mut meta) => {
                                 meta.sidecar_path = sidecar;
                                 meta.is_raw = is_raw;
+                                meta.unreadable_reason = None;
                                 Ok(meta)
                             }
-                            Err(err) => Err(err),
+                            Err(gallery_core::models::GalleryError::Cancelled) => {
+                                Err(gallery_core::models::GalleryError::Cancelled)
+                            }
+                            Err(err) => {
+                                let reason = format_unreadable_reason(&err);
+                                log::warn!("Unreadable file during scan ({path}): {reason}");
+                                Ok(PhotoMetadata {
+                                    metadata,
+                                    thumbnail_path: String::new(),
+                                    path,
+                                    sidecar_path: sidecar,
+                                    preview_path: None,
+                                    exif: None,
+                                    is_raw,
+                                    unreadable_reason: Some(reason),
+                                })
+                            }
                         }
                     }
                 })
@@ -260,7 +328,9 @@ impl GalleryService {
                     Err(gallery_core::models::GalleryError::Cancelled) => {
                         return Err(gallery_core::models::GalleryError::Cancelled);
                     }
-                    Err(_) => {}
+                    Err(err) => {
+                        log::debug!("Scan materialize skipped: {err}");
+                    }
                 }
             }
 
@@ -371,7 +441,9 @@ impl GalleryService {
                         let sidecar = photo.sidecar_path.clone();
                         let is_raw = photo.is_raw;
                         let prior_exif = photo.exif.clone();
+                        let metadata = photo.metadata.clone();
                         let path = photo.path.clone();
+                        let job_path = path.clone();
                         let stale = scheduler.stale_check(generation);
                         match scheduler
                             .run(WorkPriority::Background, key, generation, move || {
@@ -379,7 +451,11 @@ impl GalleryService {
                                 let thumb_path = thumb_path.clone();
                                 async move {
                                     processor
-                                        .convert_image_tracked(Path::new(&path), &thumb_path, stale)
+                                        .convert_image_tracked(
+                                            Path::new(&job_path),
+                                            &thumb_path,
+                                            stale,
+                                        )
                                         .await
                                 }
                             })
@@ -388,6 +464,7 @@ impl GalleryService {
                             Ok(mut processed) => {
                                 processed.sidecar_path = sidecar;
                                 processed.is_raw = is_raw;
+                                processed.unreadable_reason = None;
                                 match (&mut processed.exif, prior_exif) {
                                     (Some(incoming), Some(prior)) => {
                                         // Keep freshly read tags; fill gaps from the prior row.
@@ -398,9 +475,25 @@ impl GalleryService {
                                 }
                                 Some(processed)
                             }
-                            Err(err) => {
-                                log::debug!("Background materialize skipped: {err}");
+                            Err(gallery_core::models::GalleryError::Cancelled) => {
+                                log::debug!("Background materialize skipped: cancelled");
                                 None
+                            }
+                            Err(err) => {
+                                let reason = format_unreadable_reason(&err);
+                                log::warn!(
+                                    "Unreadable file during background scan ({path}): {reason}"
+                                );
+                                Some(PhotoMetadata {
+                                    metadata,
+                                    thumbnail_path: String::new(),
+                                    path,
+                                    sidecar_path: sidecar,
+                                    preview_path: None,
+                                    exif: prior_exif,
+                                    is_raw,
+                                    unreadable_reason: Some(reason),
+                                })
                             }
                         }
                     }
@@ -561,6 +654,7 @@ impl GalleryService {
                             preview_path: Some(preview.to_string_lossy().into_owned()),
                             exif: None,
                             is_raw: is_raw_path(&path),
+                            unreadable_reason: None,
                         })
                     }
                 })
@@ -690,6 +784,7 @@ async fn materialize_inner(
     let mut metadata = processor
         .convert_image_tracked(original_path, thumb_dir, stale)
         .await?;
+    metadata.unreadable_reason = None;
     if let Ok(existing) = photo_repo
         .get_photos_by_paths(&[metadata.path.clone()])
         .await
@@ -712,6 +807,22 @@ async fn materialize_inner(
         .batch_insert_photos(std::slice::from_ref(&metadata))
         .await?;
     Ok(metadata)
+}
+
+fn format_unreadable_reason(err: impl std::fmt::Display) -> String {
+    let raw = err.to_string();
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return "Unreadable image".to_string();
+    }
+    const MAX_CHARS: usize = 200;
+    if trimmed.chars().count() <= MAX_CHARS {
+        trimmed.to_string()
+    } else {
+        let mut s: String = trimmed.chars().take(MAX_CHARS).collect();
+        s.push('…');
+        s
+    }
 }
 
 async fn flush_chunk(
