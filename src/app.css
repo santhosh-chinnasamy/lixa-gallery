@@ -95,7 +95,7 @@
     --sidebar-primary-foreground: #ffffff;
     --sidebar-accent: #e0e0e0;
     --sidebar-accent-foreground: #1a1a1a;
-    --sidebar-border: #cfcfcf;
+    --sidebar-border: #80807b;
     --sidebar-ring: #8a6a3d;
   }
 
@@ -172,7 +172,7 @@
     --sidebar-primary-foreground: #141414;
     --sidebar-accent: #2b2b2b;
     --sidebar-accent-foreground: #ededed;
-    --sidebar-border: #2e2e2e;
+    --sidebar-border: #757575;
     --sidebar-ring: #c9ac7c;
   }
 }

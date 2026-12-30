@@ -3,18 +3,6 @@
   "generatedFrom": "23786d3",
   "designTokens": [
     {
-      "file": "src/app.css",
-      "rule": "css-control-border-contrast",
-      "match": ".dark --sidebar-border #2e2e2e on --sidebar #1c1c1c",
-      "count": 1
-    },
-    {
-      "file": "src/app.css",
-      "rule": "css-control-border-contrast",
-      "match": ":root --sidebar-border #cfcfcf on --sidebar #ebebeb",
-      "count": 1
-    },
-    {
       "file": "src/components/ImageCard.svelte",
       "rule": "photo-object-cover",
       "match": "object-cover",
