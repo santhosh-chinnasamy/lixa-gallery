@@ -8,6 +8,7 @@
   import FolderExplorer from '../components/FolderExplorer.svelte';
   import Breadcrumbs from '../components/Breadcrumbs.svelte';
   import { isLoading, photos, currentFolder } from '../stores/galleryStore';
+  import { t } from '$lib/i18n';
 
   const keyboardActions = {
     o: loadPhotos,
@@ -22,7 +23,7 @@
       <div
         class="h-5 w-5 animate-spin rounded-full border-2 border-primary border-t-transparent"
       ></div>
-      <p class="text-sm text-muted-foreground">Loading workspace…</p>
+      <p class="text-sm text-muted-foreground">{t('home.loadingFolder')}</p>
     </div>
   </div>
 {:else if $currentFolder === null}
