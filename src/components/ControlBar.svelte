@@ -93,11 +93,10 @@
 />
 
 <div
-  data-tauri-drag-region
-  class="sticky top-0 z-20 flex h-9 flex-nowrap items-center justify-between gap-2 border-b bg-card px-2.5 lg:px-3"
+  class="sticky top-0 z-20 flex min-h-10 flex-nowrap items-center justify-between gap-2 border-b bg-card px-2.5 lg:px-3"
 >
   <!-- Left: sidebar toggle + breadcrumbs -->
-  <div class="flex min-w-0 flex-1 items-center gap-1.5">
+  <div class="flex min-w-0 items-center gap-1.5">
     <Sidebar.Trigger class="shrink-0" />
     <div class="min-w-0 flex-1 overflow-hidden [&>nav]:px-0 [&>nav]:py-0">
       <Breadcrumbs />
@@ -111,6 +110,12 @@
       </span>
     {/if}
   </div>
+
+  <div
+    class="min-w-0 flex-1 self-stretch"
+    data-tauri-drag-region
+    aria-hidden="true"
+  ></div>
 
   <!-- Center/left: cull filter + Advance -->
   <div class="flex shrink-0 items-center gap-1.5">

@@ -16,8 +16,8 @@
         "title": "Lixa Gallery",
         "width": 1280,
         "height": 800,
-        "minWidth": 900,
-        "minHeight": 600,
+        "minWidth": 480,
+        "minHeight": 700,
         "center": true,
         "fullscreen": false
       }

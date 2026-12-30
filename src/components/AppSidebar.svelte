@@ -78,8 +78,7 @@
 
 <Sidebar.Root variant="sidebar" collapsible="icon" class="border-r bg-sidebar">
   <Sidebar.Header
-    data-tauri-drag-region
-    class="flex h-auto min-h-12 flex-row items-center justify-between gap-1 border-b px-2 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:gap-1 group-data-[collapsible=icon]:px-1 group-data-[collapsible=icon]:py-2"
+    class="flex h-auto min-h-10 flex-row items-center justify-between gap-1 border-b px-2 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:gap-1 group-data-[collapsible=icon]:px-1 group-data-[collapsible=icon]:py-2"
   >
     <button
       onclick={handleHomeClick}
@@ -90,6 +89,11 @@
         >{t('nav.appName')}</span
       >
     </button>
+    <div
+      class="min-w-0 flex-1 self-stretch group-data-[collapsible=icon]:hidden"
+      data-tauri-drag-region
+      aria-hidden="true"
+    ></div>
     <button
       onclick={handleHomeClick}
       class="hidden rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent group-data-[collapsible=icon]:block"

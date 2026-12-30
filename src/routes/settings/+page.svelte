@@ -179,12 +179,17 @@
     class="flex w-44 shrink-0 flex-col border-r bg-sidebar p-2 lg:w-48"
     aria-label={t('settings.sectionsLabel')}
   >
-    <div class="px-3 py-2">
+    <div class="flex min-h-10 items-center gap-2 px-3 py-2">
       <h1
         class="text-base font-semibold tracking-tight text-sidebar-foreground"
       >
         {t('settings.title')}
       </h1>
+      <div
+        class="min-w-0 flex-1 self-stretch"
+        data-tauri-drag-region
+        aria-hidden="true"
+      ></div>
     </div>
     <nav class="mt-1 flex flex-col gap-0.5">
       {#each sections as section (section.id)}
