@@ -750,14 +750,14 @@
     >
       {#if cullFlag === 'picked'}
         <div
-          class="pointer-events-none absolute left-3 top-3 z-20 flex items-center gap-1.5 rounded-md border border-[var(--lx-pick)] bg-[var(--lx-pick)] px-2.5 py-1 text-xs font-medium text-[var(--lx-pick-fg)]"
+          class="pointer-events-none absolute left-4 top-14 z-20 flex items-center gap-1.5 rounded-md border border-[var(--lx-pick)] bg-[var(--lx-pick)] px-2.5 py-1 text-xs font-medium text-[var(--lx-pick-fg)] sm:left-6 sm:top-16"
         >
           <Flag size={13} class="fill-current" />
           Picked
         </div>
       {:else if cullFlag === 'rejected'}
         <div
-          class="pointer-events-none absolute left-3 top-3 z-20 flex items-center gap-1.5 rounded-md border border-border bg-card/95 px-2.5 py-1 text-xs font-medium text-[var(--lx-fg-muted)]"
+          class="pointer-events-none absolute left-4 top-14 z-20 flex items-center gap-1.5 rounded-md border border-border bg-card/95 px-2.5 py-1 text-xs font-medium text-[var(--lx-fg-muted)] sm:left-6 sm:top-16"
         >
           <X size={13} />
           Rejected
