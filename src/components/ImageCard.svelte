@@ -153,7 +153,7 @@
   <Card.Content class="relative overflow-hidden rounded-lg p-0">
     <div
       class={`relative aspect-[1/1] h-auto w-full overflow-hidden ${
-        showWholeFrame ? 'bg-neutral-300 dark:bg-neutral-800' : 'bg-muted'
+        showWholeFrame ? 'bg-[var(--lx-bg-well)]' : 'bg-muted'
       }`}
     >
       {#if unreadableReason}
@@ -210,7 +210,7 @@
           alt={fileName}
           loading={isVisible ? 'eager' : 'lazy'}
           decoding="async"
-          class={`h-full w-full transition-opacity duration-300 ${
+          class={`h-full w-full transition-opacity duration-150 ${
             showWholeFrame ? 'object-contain' : 'object-cover'
           } ${imageLoaded ? 'opacity-100' : 'opacity-0'}`}
           onload={handleImageLoad}
@@ -225,12 +225,12 @@
     </div>
 
     <button
-      class={`absolute right-2 top-2 rounded-full p-2 shadow-md transition-opacity duration-200 ${
+      class={`absolute right-2 top-2 rounded-full p-2 shadow-md transition-opacity duration-150 ${
         isPicked
-          ? 'bg-background/95 text-red-600'
+          ? 'bg-[var(--lx-pick)] text-[var(--lx-pick-fg)] hover:bg-[var(--lx-pick)] hover:text-[var(--lx-pick-fg)]'
           : isRejected
             ? 'bg-background/95 text-foreground'
-            : 'bg-background/90 text-muted-foreground opacity-0 hover:text-red-600 group-hover:opacity-100'
+            : 'bg-background/90 text-muted-foreground opacity-0 hover:text-foreground group-hover:opacity-100'
       }`}
       onclick={onBadgeClick}
       aria-label={isPicked
@@ -248,7 +248,7 @@
     </button>
 
     <div
-      class="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/60 to-transparent p-3 opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus:opacity-100"
+      class="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/60 to-transparent p-3 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus:opacity-100"
     >
       <Filename name={fileName} />
     </div>

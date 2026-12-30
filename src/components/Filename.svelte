@@ -3,7 +3,7 @@
 </script>
 
 <div class="mt-2 text-center">
-  <div class="text-sm text-white/70">
+  <div class="text-sm text-white/90">
     {name ?? 'Unknown'}
   </div>
 </div>
