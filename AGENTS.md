@@ -26,21 +26,42 @@ This document provides context, technical details, and guidelines for AI assista
 
 ## Development Workflows
 
-- **Development**: `npm run dev` (starts Vite) or `npm run tauri dev` (starts Tauri dev environment).
-- **Build**: `npm run build` (builds the frontend and Rust binary).
+- **Development**: `yarn dev` (starts Vite) or `yarn tauri dev` (starts Tauri dev environment).
+- **Build**: `yarn build` (type-checks and builds the frontend via `tsc && vite build`).
 - **Testing**: `cd src-tauri && cargo test --workspace` (Rust unit/integration tests).
 - **UI Review Screenshots**: `./e2e/ui-review.sh` deterministically captures light/dark UI screenshots and a manifest to `e2e/out/ui-review/`; it is read-only and uses an isolated XDG profile.
-- **Linting & Formatting**: 
-    - `npm run lint`: Checks formatting.
-    - `npm run lint:fix`: Fixes formatting for both TS/Svelte and Rust.
-    - `npm run format:rs`: Formats Rust code.
-    - `npm run format:ts`: Formats TS and Svelte code.
+- **Linting & Formatting**:
+    - `yarn lint`: Checks formatting.
+    - `yarn lint:fix`: Fixes formatting for both TS/Svelte and Rust.
+    - `yarn format:rs`: Formats Rust code.
+    - `yarn format:ts`: Formats TS and Svelte code.
+    - `yarn design:tokens`: Checks design tokens.
+    - `yarn copy:check`: Checks copy.
+    - `yarn site:test`: Runs site tests.
+- **NixOS / devenv**: Use `direnv exec .` when `node`, `yarn`, `cargo`, or `python3` are not on PATH. On NixOS `yarn tauri build` fails because the AppImage bundler hardcodes `/usr/bin/xdg-open` and `/usr/bin/xdg-mime`; use `nix build .#default` for release builds (and ensure `flake.nix` wraps Mesa/EGL paths when running outside `devenv`).
+
+### CI-Parity Verification Checklist
+
+- **Frontend**:
+    - Run `npx svelte-kit sync` before `svelte-check` (especially in fresh worktrees).
+    - Run ALL `scripts/*.test.*` suites (not just newly added tests).
+    - `yarn site:test`
+    - `yarn design:tokens`
+    - `yarn copy:check`
+    - `prettier --check` on touched JS/TS/Svelte files.
+    - `yarn build`
+- **Rust**: `cd src-tauri && cargo fmt --check && cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings`.
 
 ## Prefer Deterministic Approaches
 
 - Prefer deterministic, reproducible, reusable scripts and existing harnesses (e.g. `e2e/`, unit/integration tests, CLI tools, lockfiles) over ad-hoc manual or LLM-driven interactive steps whenever possible.
 - This reduces token usage, avoids flakiness, and keeps workflows repeatable: run the same command again and inspect its artifacts (manifests, logs, screenshots, test output) instead of re-deriving steps interactively.
 - Fall back to manual/interactive exploration only when no existing harness covers the case, and turn any reusable procedure you establish into a script or test.
+
+## Test Fixtures (Licensing & Reuse)
+
+- Use only Creative Commons, copyleft, or `pixls.us` forum images for testing (never proprietary or private user photos).
+- Reuse cached fixtures in `~/Pictures/load-test` via `e2e/fixtures/fetch.py` (`--cache` / `--sets`) across branches and worktrees instead of re-downloading.
 
 ## Progress Updates
 
@@ -50,6 +71,16 @@ This document provides context, technical details, and guidelines for AI assista
 
 - Do **not** ship hacks, hardcoded allowlists, or band-aid patches as long-term fixes.
 - Temporary workarounds or spikes are fine strictly to diagnose, reproduce, or verify a hypothesis — once verified, clean up the workaround and implement a durable, scalable root-cause fix informed by what the workaround proved.
+- Before editing config allowlists or dev-only shims, confirm whether the bug is dev-only or also affects release builds (dev-vs-release parity).
+
+## Git, PR & Release Conventions
+
+- **Branch protection**: `main` requires pull requests (`GH013`); never push directly to `main`.
+- **Conventional Commits**: CI enforces `@commitlint` on commits and PR titles.
+- **Rebase over merge**: Prefer `git rebase origin/main` (or `git merge --ff-only` when local `main` is a direct ancestor) to keep history linear.
+- **Contributor PRs**: Check `maintainerCanModify`, preserve the original commit author when rebasing/fixing, push with `--force-with-lease`, and preview review comments before posting.
+- **Releases (`release-please`)**: Do NOT use empty commits in PRs to trigger releases (GitHub drops `changed_files: 0` on merge); rely on `release-please-config.json` (e.g., `bump-patch-for-minor-pre-major: false`).
+- **Worktree hygiene**: Isolate parallel work in `.worktrees/<slug>` and prune merged worktrees and local branches promptly.
 
 ## PR Visual Verification (Screenshots & GIFs)
 
