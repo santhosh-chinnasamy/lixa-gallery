@@ -272,7 +272,8 @@ pub fn run() {
             commands::ensure_preview_path,
             commands::preview_is_cached,
             commands::warm_preview,
-            commands::get_media_server_info
+            commands::get_media_server_info,
+            commands::get_disk_free_space
         ])
         .setup(|app| {
             let app_handle = app.handle().clone();

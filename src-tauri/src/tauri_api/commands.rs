@@ -378,3 +378,19 @@ pub async fn warm_preview(state: State<'_, AppState>, path: String) -> Result<()
     }
     Ok(())
 }
+
+/// Query available and total disk space for `path`, walking up to the nearest
+/// existing ancestor when the destination folder does not exist yet.
+#[tauri::command]
+pub async fn get_disk_free_space(
+    path: String,
+) -> Result<gallery_core::disk_space::DiskSpaceInfo, String> {
+    tokio::task::spawn_blocking(move || {
+        use gallery_core::disk_space::DiskSpaceProvider;
+        let provider = infra::disk_space::Fs2DiskSpaceProvider;
+        provider.free_space(std::path::Path::new(&path))
+    })
+    .await
+    .map_err(|err| format!("Disk space check failed: {err}"))?
+    .map_err(|err| err.to_string())
+}
