@@ -1,11 +1,12 @@
 use async_trait::async_trait;
 use gallery_core::formats::is_raw_path;
 use gallery_core::models::{
-    CullFlag, ExifInfo, Favourite, FileMetadata, PhotoCullState, PhotoMetadata, Result, Workspace,
+    CullFlag, ExifInfo, Favourite, FileMetadata, FolderStats, PhotoCullState, PhotoMetadata,
+    Result, Workspace,
 };
 use gallery_core::repos::{
-    CachedPhotoRecord, CullFlagRepository, FavouriteRepository, PhotoRepository,
-    WorkspaceRepository,
+    CachedPhotoRecord, CullFlagRepository, FavouriteRepository, FolderStatsRepository,
+    PhotoRepository, WorkspaceRepository,
 };
 use sqlx::{
     sqlite::{SqliteConnectOptions, SqliteJournalMode, SqliteSynchronous},
@@ -135,7 +136,7 @@ impl PhotoRepository for SqlitePhotoRepository {
     async fn get_cached_photos_for_path(&self, prefix: &str) -> Result<Vec<CachedPhotoRecord>> {
         let filter = FolderPrefixFilter::for_path(prefix);
         let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(
-            "SELECT path, thumbnail_path, mtime, size, exif_json, preview_path, sidecar_path, unreadable_reason
+            "SELECT path, thumbnail_path, mtime, size, exif_json, preview_path, sidecar_path, sidecar_size, unreadable_reason
              FROM photos
              WHERE ",
         );
@@ -158,6 +159,7 @@ impl PhotoRepository for SqlitePhotoRepository {
                     exif: exif_json.and_then(|json| serde_json::from_str::<ExifInfo>(&json).ok()),
                     preview_path: row.get("preview_path"),
                     sidecar_path: row.get("sidecar_path"),
+                    sidecar_size: row.get("sidecar_size"),
                     unreadable_reason: row.get("unreadable_reason"),
                 }
             })
@@ -175,7 +177,7 @@ impl PhotoRepository for SqlitePhotoRepository {
         const CHUNK: usize = 500;
         for chunk in paths.chunks(CHUNK) {
             let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(
-                "SELECT path, name, thumbnail_path, mtime, ctime, size, exif_json, preview_path, sidecar_path, unreadable_reason FROM photos WHERE path IN (",
+                "SELECT path, name, thumbnail_path, mtime, ctime, size, exif_json, preview_path, sidecar_path, sidecar_size, unreadable_reason FROM photos WHERE path IN (",
             );
             let mut separated = qb.separated(", ");
             for p in chunk {
@@ -202,6 +204,7 @@ impl PhotoRepository for SqlitePhotoRepository {
                     thumbnail_path: row.get("thumbnail_path"),
                     path: path.clone(),
                     sidecar_path: row.get("sidecar_path"),
+                    sidecar_size: row.get::<i64, _>("sidecar_size") as u64,
                     preview_path: row.get("preview_path"),
                     exif: exif_json.and_then(|json| serde_json::from_str::<ExifInfo>(&json).ok()),
                     is_raw: is_raw_path(Path::new(&path)),
@@ -227,7 +230,7 @@ impl PhotoRepository for SqlitePhotoRepository {
         const CHUNK: usize = 1_000;
         for chunk in photos.chunks(CHUNK) {
             let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(
-                "INSERT INTO photos (path, name, thumbnail_path, mtime, ctime, size, exif_json, preview_path, sidecar_path, unreadable_reason) ",
+                "INSERT INTO photos (path, name, thumbnail_path, mtime, ctime, size, exif_json, preview_path, sidecar_path, sidecar_size, unreadable_reason) ",
             );
             qb.push_values(chunk, |mut b, p| {
                 let exif_json = p
@@ -243,6 +246,7 @@ impl PhotoRepository for SqlitePhotoRepository {
                     .push_bind(exif_json)
                     .push_bind(&p.preview_path)
                     .push_bind(&p.sidecar_path)
+                    .push_bind(p.sidecar_size as i64)
                     .push_bind(&p.unreadable_reason);
             });
             qb.push(
@@ -255,6 +259,7 @@ impl PhotoRepository for SqlitePhotoRepository {
                     exif_json=COALESCE(excluded.exif_json, photos.exif_json),
                     preview_path=COALESCE(excluded.preview_path, photos.preview_path),
                     sidecar_path=excluded.sidecar_path,
+                    sidecar_size=excluded.sidecar_size,
                     unreadable_reason=excluded.unreadable_reason
                   WHERE photos.mtime <> excluded.mtime
                      OR photos.size  <> excluded.size
@@ -263,6 +268,7 @@ impl PhotoRepository for SqlitePhotoRepository {
                      OR IFNULL(photos.exif_json, '') <> IFNULL(COALESCE(excluded.exif_json, photos.exif_json), '')
                      OR IFNULL(photos.preview_path, '') <> IFNULL(COALESCE(excluded.preview_path, photos.preview_path), '')
                      OR IFNULL(photos.sidecar_path, '') <> IFNULL(excluded.sidecar_path, '')
+                     OR photos.sidecar_size <> excluded.sidecar_size
                      OR IFNULL(photos.unreadable_reason, '') <> IFNULL(excluded.unreadable_reason, '')",
             );
 
@@ -564,6 +570,124 @@ impl WorkspaceRepository for SqliteWorkspaceRepository {
     }
 }
 
+pub struct SqliteFolderStatsRepository {
+    pool: SqlitePool,
+}
+
+impl SqliteFolderStatsRepository {
+    pub fn new(pool: SqlitePool) -> Self {
+        Self { pool }
+    }
+}
+
+fn read_folder_stats(row: &sqlx::sqlite::SqliteRow) -> FolderStats {
+    FolderStats {
+        frame_count: row.get::<i64, _>("frame_count") as u64,
+        file_count: row.get::<i64, _>("file_count") as u64,
+        total_bytes: row.get::<i64, _>("total_bytes") as u64,
+        pair_count: row.get::<i64, _>("pair_count") as u64,
+        heic_count: row.get::<i64, _>("heic_count") as u64,
+        updated_at: row.get("updated_at"),
+    }
+}
+
+#[async_trait]
+impl FolderStatsRepository for SqliteFolderStatsRepository {
+    async fn upsert_folder_stats(
+        &self,
+        root_path: &str,
+        folder_path: &str,
+        stats: &FolderStats,
+    ) -> Result<()> {
+        let updated_at = if stats.updated_at <= 0 {
+            unix_now()
+        } else {
+            stats.updated_at
+        };
+        sqlx::query(
+            "INSERT INTO folder_stats (root_path, folder_path, frame_count, file_count, total_bytes, pair_count, heic_count, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT(root_path, folder_path) DO UPDATE SET
+                frame_count = excluded.frame_count,
+                file_count = excluded.file_count,
+                total_bytes = excluded.total_bytes,
+                pair_count = excluded.pair_count,
+                heic_count = excluded.heic_count,
+                updated_at = excluded.updated_at",
+        )
+        .bind(root_path)
+        .bind(folder_path)
+        .bind(stats.frame_count as i64)
+        .bind(stats.file_count as i64)
+        .bind(stats.total_bytes as i64)
+        .bind(stats.pair_count as i64)
+        .bind(stats.heic_count as i64)
+        .bind(updated_at)
+        .execute(&self.pool)
+        .await
+        .map_err(db_err)?;
+        Ok(())
+    }
+
+    async fn get_folder_stats(
+        &self,
+        root_path: &str,
+        folder_path: &str,
+    ) -> Result<Option<FolderStats>> {
+        let row = sqlx::query(
+            "SELECT frame_count, file_count, total_bytes, pair_count, heic_count, updated_at
+             FROM folder_stats
+             WHERE root_path = ?1 AND folder_path = ?2",
+        )
+        .bind(root_path)
+        .bind(folder_path)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(db_err)?;
+
+        Ok(row.as_ref().map(read_folder_stats))
+    }
+
+    async fn get_folder_stats_batch(
+        &self,
+        root_path: &str,
+        folder_paths: &[String],
+    ) -> Result<std::collections::HashMap<String, FolderStats>> {
+        if folder_paths.is_empty() {
+            return Ok(std::collections::HashMap::new());
+        }
+
+        let mut result = std::collections::HashMap::new();
+        for chunk in folder_paths.chunks(500) {
+            let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(
+                "SELECT folder_path, frame_count, file_count, total_bytes, pair_count, heic_count, updated_at
+                 FROM folder_stats
+                 WHERE folder_path IN (",
+            );
+            {
+                let mut separated = qb.separated(", ");
+                for folder_path in chunk {
+                    separated.push_bind(folder_path);
+                }
+                separated.push_unseparated(")");
+            }
+            qb.push(" ORDER BY (root_path = ")
+                .push_bind(root_path)
+                .push(") DESC, updated_at DESC");
+
+            let rows = qb.build().fetch_all(&self.pool).await.map_err(db_err)?;
+            for row in &rows {
+                let folder_path: String = row.get("folder_path");
+                result
+                    .entry(folder_path)
+                    .or_insert_with(|| read_folder_stats(row));
+            }
+        }
+
+        Ok(result)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -610,6 +734,7 @@ mod tests {
             thumbnail_path: "thumb".to_string(),
             path: "img.jpg".to_string(),
             sidecar_path: Some("img.cr2".to_string()),
+            sidecar_size: 1234,
             preview_path: None,
             exif: Some(gallery_core::models::ExifInfo {
                 camera: Some("Canon EOS R5".to_string()),
@@ -769,6 +894,7 @@ mod tests {
                 thumbnail_path: String::new(),
                 path: (*path).to_string(),
                 sidecar_path: None,
+                sidecar_size: 0,
                 preview_path: None,
                 exif: None,
                 is_raw: false,
@@ -793,6 +919,7 @@ mod tests {
             thumbnail_path: String::new(),
             path: "/photos/broken.jpg".to_string(),
             sidecar_path: None,
+            sidecar_size: 0,
             preview_path: None,
             exif: None,
             is_raw: false,
@@ -850,6 +977,7 @@ mod tests {
             thumbnail_path: String::new(),
             path: path.to_string(),
             sidecar_path: None,
+            sidecar_size: 0,
             preview_path: None,
             exif: None,
             is_raw: false,
@@ -1078,5 +1206,155 @@ mod tests {
         let favs = repo.get_favourites().await.unwrap();
         assert_eq!(favs.len(), 1);
         assert_eq!(favs[0].path, "/shoots/keep.jpg");
+    }
+
+    #[tokio::test]
+    async fn test_sidecar_size_persists_updates_and_resets_when_unpaired() {
+        let pool = setup_test_db().await;
+        let repo = SqlitePhotoRepository::new(pool);
+
+        let photo = |sidecar_path: Option<&str>, sidecar_size: u64| PhotoMetadata {
+            metadata: FileMetadata {
+                name: "img.jpg".to_string(),
+                modified: 100,
+                created: 100,
+                size: 500,
+            },
+            thumbnail_path: "thumb".to_string(),
+            path: "/pics/img.jpg".to_string(),
+            sidecar_path: sidecar_path.map(str::to_string),
+            sidecar_size,
+            preview_path: None,
+            exif: None,
+            is_raw: false,
+            unreadable_reason: None,
+        };
+
+        repo.batch_insert_photos(&[photo(Some("/pics/img.CR2"), 4321)])
+            .await
+            .unwrap();
+
+        let cached = repo.get_cached_photos_for_path("/pics/").await.unwrap();
+        assert_eq!(cached.len(), 1);
+        assert_eq!(cached[0].sidecar_path.as_deref(), Some("/pics/img.CR2"));
+        assert_eq!(cached[0].sidecar_size, 4321);
+
+        let fetched = repo
+            .get_photos_by_paths(&["/pics/img.jpg".to_string()])
+            .await
+            .unwrap();
+        assert_eq!(fetched.len(), 1);
+        assert_eq!(fetched[0].sidecar_size, 4321);
+
+        // Sidecar size updates even when identity and path stay the same.
+        repo.batch_insert_photos(&[photo(Some("/pics/img.CR2"), 9999)])
+            .await
+            .unwrap();
+        let cached = repo.get_cached_photos_for_path("/pics/").await.unwrap();
+        assert_eq!(cached[0].sidecar_size, 9999);
+
+        // Unpairing resets the stored size to 0.
+        repo.batch_insert_photos(&[photo(None, 0)]).await.unwrap();
+        let cached = repo.get_cached_photos_for_path("/pics/").await.unwrap();
+        assert!(cached[0].sidecar_path.is_none());
+        assert_eq!(cached[0].sidecar_size, 0);
+        let fetched = repo
+            .get_photos_by_paths(&["/pics/img.jpg".to_string()])
+            .await
+            .unwrap();
+        assert_eq!(fetched[0].sidecar_size, 0);
+    }
+
+    #[tokio::test]
+    async fn test_folder_stats_repo_upserts_and_batch_prefers_exact_root() {
+        let pool = setup_test_db().await;
+        let repo = SqliteFolderStatsRepository::new(pool);
+
+        let stats = |frame_count: u64, total_bytes: u64, updated_at: i64| FolderStats {
+            frame_count,
+            file_count: frame_count + 1,
+            total_bytes,
+            pair_count: 1,
+            heic_count: 2,
+            updated_at,
+        };
+
+        assert!(repo
+            .get_folder_stats("/root-a", "/root-a/album")
+            .await
+            .unwrap()
+            .is_none());
+
+        repo.upsert_folder_stats("/root-a", "/root-a/album", &stats(1, 100, 10))
+            .await
+            .unwrap();
+        let fetched = repo
+            .get_folder_stats("/root-a", "/root-a/album")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(fetched, stats(1, 100, 10));
+        assert!(repo
+            .get_folder_stats("/root-b", "/root-a/album")
+            .await
+            .unwrap()
+            .is_none());
+
+        // Upsert replaces the row for the same key.
+        repo.upsert_folder_stats("/root-a", "/root-a/album", &stats(3, 300, 20))
+            .await
+            .unwrap();
+        let fetched = repo
+            .get_folder_stats("/root-a", "/root-a/album")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(fetched, stats(3, 300, 20));
+
+        // A newer row under another root is used only as a fallback.
+        repo.upsert_folder_stats("/root-b", "/root-a/album", &stats(4, 400, 30))
+            .await
+            .unwrap();
+
+        let paths = vec!["/root-a/album".to_string(), "/missing".to_string()];
+        let batch = repo
+            .get_folder_stats_batch("/root-a", &paths)
+            .await
+            .unwrap();
+        assert_eq!(batch.len(), 1);
+        assert_eq!(batch["/root-a/album"], stats(3, 300, 20));
+
+        // Requesting root-b picks root-b's exact row instead.
+        let batch = repo
+            .get_folder_stats_batch("/root-b", &paths)
+            .await
+            .unwrap();
+        assert_eq!(batch["/root-a/album"], stats(4, 400, 30));
+
+        // Without an exact root match, the newest updated_at wins.
+        let batch = repo
+            .get_folder_stats_batch("/root-c", &paths)
+            .await
+            .unwrap();
+        assert_eq!(batch["/root-a/album"], stats(4, 400, 30));
+
+        // Another folder with only older rows also resolves by newest updated_at.
+        repo.upsert_folder_stats("/root-a", "/root-a/other", &stats(5, 500, 50))
+            .await
+            .unwrap();
+        repo.upsert_folder_stats("/root-b", "/root-a/other", &stats(6, 600, 40))
+            .await
+            .unwrap();
+        let batch = repo
+            .get_folder_stats_batch("/root-c", &["/root-a/other".to_string()])
+            .await
+            .unwrap();
+        assert_eq!(batch["/root-a/other"], stats(5, 500, 50));
+
+        assert!(repo
+            .get_folder_stats_batch("/root-a", &[])
+            .await
+            .unwrap()
+            .is_empty());
     }
 }

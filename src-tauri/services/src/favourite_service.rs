@@ -417,6 +417,7 @@ impl FavouriteService {
                     thumbnail_path: String::new(),
                     path: path_str,
                     sidecar_path: None,
+                    sidecar_size: 0,
                     preview_path: None,
                     exif: None,
                     is_raw: false,

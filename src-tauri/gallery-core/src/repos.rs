@@ -1,4 +1,6 @@
-use crate::models::{CullFlag, Favourite, PhotoCullState, PhotoMetadata, Result, Workspace};
+use crate::models::{
+    CullFlag, Favourite, FolderStats, PhotoCullState, PhotoMetadata, Result, Workspace,
+};
 use async_trait::async_trait;
 
 pub struct CachedPhotoRecord {
@@ -10,6 +12,7 @@ pub struct CachedPhotoRecord {
     pub exif: Option<crate::models::ExifInfo>,
     pub preview_path: Option<String>,
     pub sidecar_path: Option<String>,
+    pub sidecar_size: i64,
     pub unreadable_reason: Option<String>,
 }
 
@@ -37,6 +40,31 @@ pub trait CullFlagRepository: Send + Sync {
     async fn get_flag(&self, path: &str) -> Result<CullFlag>;
     async fn list_flags(&self) -> Result<Vec<PhotoCullState>>;
     async fn list_flags_by_prefix(&self, prefix: &str) -> Result<Vec<PhotoCullState>>;
+}
+
+#[async_trait]
+pub trait FolderStatsRepository: Send + Sync {
+    async fn upsert_folder_stats(
+        &self,
+        root_path: &str,
+        folder_path: &str,
+        stats: &FolderStats,
+    ) -> Result<()>;
+
+    async fn get_folder_stats(
+        &self,
+        root_path: &str,
+        folder_path: &str,
+    ) -> Result<Option<FolderStats>>;
+
+    /// Latest cached stats for each requested `folder_path`, preferring an
+    /// exact `root_path` match when present and otherwise the most recently
+    /// updated row for that folder.
+    async fn get_folder_stats_batch(
+        &self,
+        root_path: &str,
+        folder_paths: &[String],
+    ) -> Result<std::collections::HashMap<String, FolderStats>>;
 }
 
 #[async_trait]

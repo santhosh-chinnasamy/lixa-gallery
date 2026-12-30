@@ -485,6 +485,7 @@ mod tests {
             thumbnail_path: "t".into(),
             path: path.to_string(),
             sidecar_path: None,
+            sidecar_size: 0,
             preview_path: None,
             exif: None,
             is_raw: false,

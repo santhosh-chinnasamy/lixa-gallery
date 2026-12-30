@@ -28,12 +28,23 @@ import {
 import type { FavouriteFolderGroup, PhotoMetadata } from '../types/photo';
 import { toasts } from './toastStore';
 
+export interface FolderStats {
+  frame_count: number;
+  file_count: number;
+  total_bytes: number;
+  pair_count: number;
+  heic_count: number;
+  updated_at: number;
+}
+
 export interface FolderNode {
   name: string;
   path: string;
   children: FolderNode[];
   /** Subfolders exist. `children` is empty until that level is loaded. */
   has_children: boolean;
+  stats?: FolderStats;
+  relative_path?: string;
 }
 
 function createIndexedPhotoList() {
