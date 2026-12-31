@@ -58,7 +58,7 @@ const D_FRAM = J(
   '{"objectFitCoverCount":0,"objectFitViolations":[],"hoverTransformRisk":true,"hoverTransformViolations":[],"bareMidGreyText":[],"badDestructivePair":[]}',
 );
 const D_CON = J(
-  '{"isDark":false,"canvasBg":[255,255,255],"lowestTextRatio":null,"textFailures":[],"lowestBorderRatio":null,"borderFailures":[],"pickBadges":[],"pickAchromaticPass":false}',
+  '{"isDark":false,"canvasBg":[255,255,255],"lowestTextRatio":null,"textFailures":[],"lowestBorderRatio":null,"borderFailures":[],"sampledBorders":0,"sampledHairlineBorders":0,"hairlineBorders":[],"lowestHairlineBorderRatio":null,"pickBadges":[],"pickAchromaticPass":false}',
 );
 const short = (v, n = 220) =>
   String(v ?? '')
@@ -207,7 +207,7 @@ const waitDlg = (pred, ms = 8000) =>
     const s = await dlg();
     return pred(s) ? s : null;
   }, ms);
-const JS_CELLS = `return [...document.querySelectorAll('[role="gridcell"]')].map((c,i)=>({i,t:(c.innerText||c.textContent||'').replace(/\\s+/g,' ').trim().slice(0,200),a:c.getAttribute('aria-label')||''}))`;
+const JS_CELLS = `return [...document.querySelectorAll('[role="gridcell"]')].map((c,i)=>{const sw=[...c.querySelectorAll('span')].map(s=>String(s.className||'')).filter(cl=>/bg-(rose|amber|emerald|sky|violet)-/.test(cl)).join(' ');return{i,t:(c.innerText||c.textContent||'').replace(/\\s+/g,' ').trim().slice(0,200),a:c.getAttribute('aria-label')||'',sw}})`;
 const cells = async () => att(async () => driver.executeScript(JS_CELLS), []);
 async function focusIdx(i) {
   const els = await att(
@@ -221,6 +221,28 @@ async function focusIdx(i) {
     return 'js';
   }, 'js-error');
   await sleep(250);
+  // A gridcell click selects the photo AND opens the viewer
+  // (selectedImage); grid shortcuts are dead while it is up and a
+  // leaked viewer obstructs every later toolbar click (the TC-07 ->
+  // TC-09/TC-10 cascade). Close it with Escape so the cell stays
+  // selected/active on the grid, then put real DOM focus on the cell
+  // (blurring any INPUT/SELECT/TEXTAREA that would swallow shortcut
+  // keys via isTextEntry) before WebDriver key events are sent.
+  const opened = await W(async () => {
+    const s = await dlg();
+    return s.present ? s : null;
+  }, 1200);
+  let viewerClosed = false;
+  if (opened) {
+    await esc();
+    viewerClosed = Boolean(await waitDlg((s) => !s.present, 4000));
+  }
+  await att(async () =>
+    driver.executeScript(
+      'const a=document.activeElement; if (a && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName||"")) a.blur(); arguments[0].focus();',
+      els[i],
+    ),
+  );
   const text = await att(
     async () =>
       short(
@@ -228,7 +250,14 @@ async function focusIdx(i) {
       ),
     '',
   );
-  return { ok: true, idx: i, how, text };
+  return {
+    ok: true,
+    idx: i,
+    how,
+    text,
+    viewerOpened: Boolean(opened),
+    viewerClosed,
+  };
 }
 async function focusFirst() {
   const i = await att(
@@ -369,27 +398,62 @@ const EX0 = J(
 const JS_EXTRAS = `return (()=>{const vis=e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0&&getComputedStyle(e).display!=='none'};const ds=[...document.querySelectorAll('[role="dialog"],[role="alertdialog"]')].filter(vis);if(!ds.length)return ${JSON.stringify(EX0)};const d=ds[ds.length-1];const dir=e=>[...e.childNodes].filter(n=>n.nodeType===3).map(n=>n.nodeValue||'').join(' ').replace(/\\s+/g,' ').trim();const flags=[...new Set([...d.querySelectorAll('*')].map(dir).filter(t=>/^(Picked|Rejected)\\b/.test(t)).map(t=>t.split(' ')[0]))];const pill=[...d.querySelectorAll('*')].filter(e=>{const t=dir(e);return /\\b(Burst|Duplicate|Exposure brackets?|±EV)\\b/.test(t)&&/\\d+\\s*\\/\\s*\\d+/.test(t)}).slice(0,6).map(e=>({tag:e.tagName,text:dir(e).slice(0,80),hp:e.getAttribute('aria-haspopup')||''}));let cn=0,hc=0;let nd=[...d.querySelectorAll('*')].filter(e=>(e.innerText||'').includes('NIKON'));let node=nd[nd.length-1]||null;for(let k=0;node&&k<8;k++){cn+=node.querySelectorAll('canvas').length;hc+=node.querySelectorAll('[class*="hist" i]').length;node=node.parentElement}const sy=[...d.querySelectorAll('button,[role="button"]')].find(e=>(e.innerText||e.textContent||'').includes('Sync zoom'));const marked=[...d.querySelectorAll('*')].filter(e=>/ring-|focused|focus-visible/.test(String(e.className||''))).slice(0,3).map(e=>(e.innerText||'').trim().slice(0,60));const ae=document.activeElement;return{spinners:[...d.querySelectorAll('[class*="animate-spin"]')].filter(vis).length,flags,pill,menuBtns:[...d.querySelectorAll('button[aria-haspopup="menu"]')].map(e=>({text:(e.innerText||'').trim().slice(0,80),aria:e.getAttribute('aria-label')||''})),histogram:{text:/histogram/i.test(d.innerText||''),canvasNear:cn,histClass:hc},focusDesc:(ae?ae.tagName+':'+(ae.getAttribute('aria-label')||(ae.innerText||'').slice(0,60)):'')+'|'+marked.join('~'),sync:sy?{text:(sy.innerText||'').trim().slice(0,60),pressed:sy.getAttribute('aria-pressed')||'',state:sy.getAttribute('data-state')||'',cls:String(sy.className||'').slice(0,120)}:null}})()`;
 const extras = async () =>
   att(async () => driver.executeScript(JS_EXTRAS), EX0);
-const JS_REJ = `return [...document.querySelectorAll('[role="gridcell"]')].map(c=>{const t=(c.innerText||c.textContent||'').replace(/\\s+/g,' ').trim();return{text:t.slice(0,160),opacity:parseFloat(getComputedStyle(c).opacity),strike:[...c.querySelectorAll('*')].some(e=>getComputedStyle(e).textDecorationLine.includes('line-through')),cross:/(×|✕|Rejected)/.test(t)}}).filter(r=>r.cross||r.strike)`;
+const JS_REJ = `return [...document.querySelectorAll('[role="gridcell"]')].map(c=>{const t=(c.innerText||c.textContent||'').replace(/\\s+/g,' ').trim();const rejectBadge=[...c.querySelectorAll('button')].some(b=>/unflag reject/i.test((b.getAttribute('aria-label')||'')+' '+(b.getAttribute('title')||'')));const dimOverlay=[...c.querySelectorAll('*')].some(e=>typeof e.className==='string'&&e.className.includes('bg-background/55'));return{text:t.slice(0,160),opacity:parseFloat(getComputedStyle(c).opacity),strike:[...c.querySelectorAll('*')].some(e=>getComputedStyle(e).textDecorationLine.includes('line-through')),cross:/(×|✕|Rejected)/.test(t),rejectBadge,dimOverlay}}).filter(r=>r.rejectBadge||r.dimOverlay||r.cross||r.strike)`;
 const rejScan = async () => att(async () => driver.executeScript(JS_REJ), []);
 async function undoClean(p, r) {
   for (let i = 0; i < 4; i += 1) {
     const c = await cnt();
     if (c.picked === p && (r === null || c.rejected === r)) return true;
+    await clearTextEntryFocus();
     await ctrlZ();
     await sleep(450);
   }
   const c = await cnt();
   return c.picked === p && (r === null || c.rejected === r);
 }
-const recover = () =>
-  att(async () => {
-    for (let i = 0; i < 3; i += 1) {
-      if (!(await dlg()).present) break;
-      await esc();
-      await sleep(400);
-    }
-    await closePop();
+const JS_VIEWOPTS = `return (()=>{const el=document.querySelector('#view-options-search');if(!el)return false;const r=el.getBoundingClientRect();return r.width>0&&r.height>0&&getComputedStyle(el).display!=='none'})()`;
+const viewOptsOpen = async () =>
+  att(async () => driver.executeScript(JS_VIEWOPTS), false);
+const JS_CLEAR_TEXT_FOCUS = `return (()=>{const a=document.activeElement;if(a&&(/^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName||"")||a.isContentEditable)){a.blur();return{blurred:true,tag:a.tagName||''}}return{blurred:false,tag:a?(a.tagName||''):''}})()`;
+const clearTextEntryFocus = async () =>
+  att(async () => driver.executeScript(JS_CLEAR_TEXT_FOCUS), {
+    blurred: false,
+    tag: 'unknown',
   });
+const JS_ACTIVE = `return (()=>{const a=document.activeElement;if(!a)return{tag:'none',role:'',aria:'',textEntry:false,gridcell:false};return{tag:a.tagName||'',role:a.getAttribute('role')||'',aria:(a.getAttribute('aria-label')||'').slice(0,60),textEntry:/^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName||'')||Boolean(a.isContentEditable),gridcell:a.getAttribute('role')==='gridcell'}})()`;
+const activeDesc = async () =>
+  att(async () => driver.executeScript(JS_ACTIVE), {
+    tag: 'unknown',
+    role: '',
+    aria: '',
+    textEntry: false,
+    gridcell: false,
+  });
+async function ensureModalClosed(label = '') {
+  let attempts = 0;
+  for (let i = 0; i < 5; i += 1) {
+    const d = await dlg();
+    const reg = (await region()).present;
+    const vo = await viewOptsOpen();
+    if (!d.present && !reg && !vo) break;
+    attempts += 1;
+    await esc();
+    await sleep(350);
+    if (reg) await closePop();
+    else if (vo) await closeVO().catch(() => {});
+  }
+  const finalDlg = await dlg();
+  const closed =
+    !finalDlg.present && !(await region()).present && !(await viewOptsOpen());
+  return {
+    closed,
+    attempts,
+    dialogPresent: finalDlg.present,
+    dialogLabel: finalDlg.ariaLabel || null,
+    label,
+  };
+}
+const recover = () => ensureModalClosed('recover');
 async function recordCopyAudit(screen, opts) {
   const r = await att(
     async () => S.auditCanonicalCopy(driver, opts || {}),
@@ -469,6 +533,7 @@ const ctx = {
   snapshot: () => snap(),
   goHome: () => L.goHome(driver),
   topDialogState: () => S.topDialogState(driver),
+  ensureModalClosed: (label = '') => ensureModalClosed(label),
   auditCanonicalCopy: (...a) => S.auditCanonicalCopy(driver, pickO(...a)),
   auditShellAndHig: (...a) => S.auditShellAndHig(driver, pickO(...a)),
   auditFramingAndMotion: () => S.auditFramingAndMotion(driver),
@@ -534,6 +599,43 @@ async function setViewValue(val, expCells, kind) {
     ))
   )
     return { ok: true, method: 'select' };
+  // Scoped candidates for the real View-options controls: Min rating
+  // renders digit values as "4+" buttons inside the labelled group
+  // (not <select> options and not bare "4" text), and Label colours
+  // are swatch buttons carrying the colour in aria-label/title with
+  // no text content at all.
+  const scopedXps = [];
+  if (kind === 'Min rating') {
+    const shown = /^\d$/.test(val) && val !== '0' ? `${val}+` : val;
+    scopedXps.push(
+      `//*[@role="group" and @aria-label="Min rating"]//button[normalize-space(.)=${L.xpathLiteral(shown)}]`,
+    );
+  }
+  if (kind === 'Label') {
+    scopedXps.push(
+      `//*[@role="group" and @aria-label="Label"]//button[@aria-label=${L.xpathLiteral(val)} or @title=${L.xpathLiteral(val)}]`,
+    );
+    scopedXps.push(
+      `//button[@aria-label=${L.xpathLiteral(val)} or @title=${L.xpathLiteral(val)}]`,
+    );
+  }
+  for (const sxp of scopedXps) {
+    for (const el of await att(
+      async () => driver.findElements(By.xpath(sxp)),
+      [],
+    )) {
+      if (!(await att(async () => el.isDisplayed(), false))) continue;
+      const r = await clickSmart(el, { label: `view:${kind}=${val}` });
+      await sleep(300);
+      if (
+        await W(
+          async () => ((await snap()).cells === expCells ? true : null),
+          1800,
+        )
+      )
+        return { ok: true, method: `${r.method}:scoped` };
+    }
+  }
   const lit = L.xpathLiteral(val);
   let xp = `//button[normalize-space(.)=${lit}]|//*[@role="menuitem"][normalize-space(.)=${lit}]|//*[@role="option"][normalize-space(.)=${lit}]|//*[@role="radio"][normalize-space(.)=${lit}]`;
   if (val === '4')
@@ -636,14 +738,15 @@ try {
     async () => S.auditShellAndHig(driver, { minHitTargetPx: 32 }),
     D_SHELL,
   );
+  // Subpixel epsilon: WebKitGTK reports 31.9909px for a nominal 32px
+  // hit target and 39.9999px for a 40px bar; withinSizeRange absorbs
+  // <=0.5px rounding while still failing genuinely undersized bars.
   const cmd5 =
     sh5.commandBarHeight !== null &&
-    sh5.commandBarHeight >= 32 &&
-    sh5.commandBarHeight <= 56;
+    S.withinSizeRange(sh5.commandBarHeight, 32, 56);
   const st5 =
     sh5.statusBarHeight !== null &&
-    sh5.statusBarHeight >= 18 &&
-    sh5.statusBarHeight <= 36;
+    S.withinSizeRange(sh5.statusBarHeight, 18, 36);
   const ok5a =
     sh5.horizontalOverflowPx <= 2 &&
     !sh5.dragRegionViolations.length &&
@@ -658,6 +761,7 @@ try {
     ok5a && ok5b,
     `command=${sh5.commandBarHeight}px status=${sh5.statusBarHeight}px overflow=${sh5.horizontalOverflowPx} drag=${sh5.dragRegionViolations.length} small=${JSON.stringify(sh5.smallTargets.slice(0, 3))} slideshow=${sh5.topLevelSlideshow} remote=${sh5.remoteAssets.length}`,
   );
+  await ensureModalClosed('before TC-07');
   const g7 = await setGrp('Off');
   await ensureAll();
   const b7 = await cnt();
@@ -685,11 +789,25 @@ try {
   await press(Key.ARROW_RIGHT);
   await press('7');
   await sleep(600);
-  const lt7 = (await cells())[t7.baseIdx + 3]?.t || '';
+  const lt7cell = (await cells())[t7.baseIdx + 3] || {};
+  const lt7 = lt7cell.t || '';
   const cols7 =
     'Red Orange Yellow Green Blue Purple Pink Black White Grey Gray'.split(' ');
+  // Colour labels render as a swatch dot (no text); read the swatch
+  // class first, then fall back to any colour word in the cell text.
+  const swatches7 = {
+    'bg-rose-500': 'Red',
+    'bg-amber-400': 'Yellow',
+    'bg-emerald-500': 'Green',
+    'bg-sky-500': 'Blue',
+    'bg-violet-500': 'Purple',
+  };
   const col7 =
-    cols7.find((c) => new RegExp(`\\b${c}\\b`, 'i').test(lt7)) || null;
+    Object.entries(swatches7).find(([cls]) =>
+      (lt7cell.sw || '').includes(cls),
+    )?.[1] ||
+    cols7.find((c) => new RegExp(`\\b${c}\\b`, 'i').test(lt7)) ||
+    null;
   const vo7 = await openVO();
   const vtx7 = await txt(8000);
   const at7 = vtx7.indexOf('Min rating');
@@ -734,12 +852,13 @@ try {
     ls7.ok &&
     lr7.ok;
   const ok7c = fP7 && fR7 && fU7 && fA7 && Boolean(au7);
-  const act7 = `P ${b7.picked}->${ap7?.picked ?? '?'} X ${rb7}->${ar7?.rejected ?? 'unparseable'} ratingDiff=${r4b7 !== rB7} after0diff=${r07 !== r47} rate=${short(r4b7, 100)} label=${short(lt7, 110)} color=${col7 || 'not-visible'} vo=${voSnip7} min=${ms7.method}/${mr7.method} labelF=${ls7.method}/${lr7.method} filters P=${fP7} R=${fR7} U=${fU7} A=${fA7} baseCells=${bc7} Urej=${au7?.rejected ?? '?'}`;
+  const act7 = `P ${b7.picked}->${ap7?.picked ?? '?'} X ${rb7}->${ar7?.rejected ?? 'unparseable'} ratingDiff=${r4b7 !== rB7} after0diff=${r07 !== r47} rate=${short(r4b7, 100)} label=${short(lt7, 110)} color=${col7 || 'not-visible'} sw=${short(lt7cell.sw || 'none', 40)} vo=${voSnip7} min=${ms7.method}/${mr7.method} labelF=${ls7.method}/${lr7.method} filters P=${fP7} R=${fR7} U=${fU7} A=${fA7} baseCells=${bc7} Urej=${au7?.rejected ?? '?'}`;
   done(
     'TC-07 FR-012 marks+filters round-trip accurate',
     ok7a && ok7b && ok7c,
     act7,
   );
+  await ensureModalClosed('before TC-06 contrast audit');
   const ca6 = await att(
     async () => S.auditContrastAndPickAchromatic(driver),
     D_CON,
@@ -749,12 +868,21 @@ try {
   const ok6a =
     ca6.pickBadges.length > 0 && ca6.pickBadges.every((b) => b.spread <= 2);
   const ok6b =
-    rj6.some((r) => r.opacity <= 0.55 || (r.cross && r.strike)) &&
-    !fr6.badDestructivePair.length;
+    rj6.some(
+      (r) =>
+        r.rejectBadge ||
+        r.dimOverlay ||
+        r.opacity <= 0.55 ||
+        (r.cross && r.strike),
+    ) && !fr6.badDestructivePair.length;
+  // Interactive boundaries (`--border-strong`/other, sampledBorders)
+  // must meet 3:1; decorative `--border` hairlines are counted and
+  // logged separately (sampledHairlineBorders), never as failures.
+  // A null strong ratio is only honest when hairlines were sampled.
   const ok6c =
-    ca6.lowestBorderRatio !== null &&
-    ca6.lowestBorderRatio >= 3 &&
-    !ca6.borderFailures.length;
+    !ca6.borderFailures.length &&
+    (ca6.lowestBorderRatio === null || ca6.lowestBorderRatio >= 3) &&
+    (ca6.sampledBorders ?? 0) + (ca6.sampledHairlineBorders ?? 0) > 0;
   const ok6d =
     ca6.lowestTextRatio !== null &&
     ca6.lowestTextRatio >= 4.5 &&
@@ -762,7 +890,7 @@ try {
   done(
     'TC-06 DESIGN contrast Pick/Reject tokens dark',
     ok6a && ok6b && ok6c && ok6d,
-    `pickSpreads=${JSON.stringify(ca6.pickBadges.map((b) => b.spread))} rej=${JSON.stringify(rj6.slice(0, 2))} border=${ca6.lowestBorderRatio} borderFails=${ca6.borderFailures.length} text=${ca6.lowestTextRatio} textFails=${JSON.stringify(ca6.textFailures.slice(0, 2))} badPair=${fr6.badDestructivePair.length}`,
+    `pickSpreads=${JSON.stringify(ca6.pickBadges.map((b) => b.spread))} rej=${JSON.stringify(rj6.slice(0, 2))} border=${ca6.lowestBorderRatio} borderFails=${ca6.borderFailures.length} strongN=${ca6.sampledBorders ?? '?'} hairN=${ca6.sampledHairlineBorders ?? '?'} hairLow=${ca6.lowestHairlineBorderRatio ?? '?'} hairEx=${JSON.stringify((ca6.hairlineBorders || []).slice(0, 1))} text=${ca6.lowestTextRatio} textFails=${JSON.stringify(ca6.textFailures.slice(0, 2))} badPair=${fr6.badDestructivePair.length}`,
   );
   await recover();
   await att(async () => L.goHome(driver));
@@ -804,16 +932,23 @@ try {
   await press('p');
   const ap8 =
     b8.picked === null ? null : await waitCnt('picked', b8.picked + 1);
+  // The layout undo handler ignores Ctrl+Z when the event target is a
+  // text entry (INPUT/SELECT/TEXTAREA/contentEditable). Record the
+  // focused element and blur any text-entry focus before sending the
+  // chord so a harness focus leak cannot masquerade as an undo bug.
+  const ad8 = await activeDesc();
+  const blur8 = await clearTextEntryFocus();
   await ctrlZ();
   const au8 = b8.picked === null ? null : await waitCnt('picked', b8.picked);
   done(
     'TC-08 FR-013 Undo Ctrl+Z reverts mark',
     Boolean(ap8) && Boolean(au8),
-    `picked ${b8.picked}->P ${ap8?.picked ?? '?'}->Ctrl+Z ${au8?.picked ?? '?'}`,
+    `picked ${b8.picked}->P ${ap8?.picked ?? '?'}->Ctrl+Z ${au8?.picked ?? '?'} focus=${ad8.tag}/${ad8.role || '-'} textEntry=${ad8.textEntry} gridcell=${ad8.gridcell} blurred=${blur8.blurred}`,
   );
   await ensureAll();
   const burstRe = /burst/i;
   const bracketRe = /±EV|exposure brackets?/i;
+  const clean9 = await ensureModalClosed('before TC-09');
   const o9 = await openGrp();
   const pop9 = (await region()).text;
   await capture('03-group-popover');
@@ -907,8 +1042,9 @@ try {
   done(
     'TC-09 FR-015,020e Bursts stacks Shift+P semantics',
     ok9a && ok9b && ok9c,
-    `pop=${o9.method} ${short(pop9, 150)} sel=${sel9.method} burst=${burstBadge || 'missing'} bracket=${bracketBadge || 'missing'} groupedCells=${grouped9} stacksOnlyOn=${on9} expand=${Boolean(exp9)} burstShift=${b9.picked}->${b9a.picked}/${b9.rejected}->${b9a.rejected} oneUndo=${one9} bracketShift=${k9.picked}->${k9a.picked}/${k9.rejected}->${k9a.rejected}`,
+    `pop=${o9.method} ${short(pop9, 150)} sel=${sel9.method} burst=${burstBadge || 'missing'} bracket=${bracketBadge || 'missing'} groupedCells=${grouped9} stacksOnlyOn=${on9} expand=${Boolean(exp9)} burstShift=${b9.picked}->${b9a.picked}/${b9.rejected}->${b9a.rejected} oneUndo=${one9} bracketShift=${k9.picked}->${k9a.picked}/${k9.rejected}->${k9a.rejected} clean9=${clean9.closed}(${clean9.attempts})`,
   );
+  const clean10 = await ensureModalClosed('before TC-10');
   const sel10 = await setGrp('Duplicates');
   const dupRe = /duplicat/i;
   const settled10 = await W(async () => {
@@ -933,8 +1069,9 @@ try {
       Boolean(dupBadge) &&
       dupBadge !== burstBadge &&
       back10.ok,
-    `sel=${sel10.method} dupStacks=${nDup10} badge=${dupBadge || 'missing'} distinct=${dupBadge !== burstBadge} back=${back10.method}`,
+    `sel=${sel10.method} dupStacks=${nDup10} badge=${dupBadge || 'missing'} distinct=${dupBadge !== burstBadge} back=${back10.method} clean10=${clean10.closed}(${clean10.attempts})`,
   );
+  await ensureModalClosed('before TC-11 viewer');
   if (!(await cells()).some((c) => /burst_01/.test(`${c.t} ${c.a}`))) {
     await focusMatch(burstRe);
     await press('g');
@@ -1050,6 +1187,7 @@ try {
     ok11a && ok11b,
     `member=${mem11.how}:${mem11.idx} label=${opened11?.ariaLabel} decoded=${opened11?.decodedImgCount ?? 0} spinners=${ex11.spinners} exif=${e11a}/${e11b} histogram=${JSON.stringify(h11)} Z100=${Boolean(zm11)} xy=${xy11} esc1=${esc1_11} regression=${reg11.method} present=${reg11.present} decoded=${reg11.decoded} spin=${reg11.spin} closed=${closed11} restore=${back11.method}`,
   );
+  await ensureModalClosed('after TC-11');
   const g12 = await setGrp('Off');
   await ensureAll();
   const solo12 = await focusMatch(/solo_01/, 10);
@@ -1118,6 +1256,7 @@ try {
     ok12a && ok12b && ok12c && gone12 && still12,
     `solo=${solo12.how}:${solo12.idx} label=${st12.ariaLabel} decoded=${st12.decodedImgCount} imgs=${st12.imgCount} cover=${st12.objectFitCoverCount} overflow=${st12.overflowPx} deltaRaw=${raw12 ? raw12[0] : 'none'} deltaLine=${short(dl12, 130)} tabFocus=${short(fB12, 70)}->${short(fA12, 70)} Z100=${Boolean(zm12)} sync=${syR12.method} ${JSON.stringify(syB12)}->${JSON.stringify(syA12)} flags P=[${fP12}] X=[${fX12}] U=[${fU12}] escStill=${still12} closed=${gone12}`,
   );
+  await ensureModalClosed('after TC-12');
   const g13 = await setGrp('Bursts');
   await focusMatch(burstRe);
   await press('d');
@@ -1168,6 +1307,7 @@ try {
     ok13a && ok13b && r13.ok && pa13 === (pb13 ?? -2) + 1 && closed13,
     `label=${st13.ariaLabel} decoded=${st13.decodedImgCount} cover=${st13.objectFitCoverCount} filmstrip=${JSON.stringify(film13)} missing=[${miss13.join(',')}] resetFlags=[${resetFlags13}] pickLeft=${r13.method} picked=${pb13}->${pa13} escClosed=${closed13}`,
   );
+  await ensureModalClosed('after TC-13');
   const g14 = await setGrp('Off');
   await ensureAll();
   await focusFirst();
@@ -1231,6 +1371,7 @@ try {
     ok14a && ok14b && fB14 !== fA14 && Boolean(loupe14) && closed14,
     `label=${st14.ariaLabel} decoded=${st14.decodedImgCount} cover=${st14.objectFitCoverCount} overflow=${st14.overflowPx} imgs=${st14.imgCount} next=${nx14.r.method} ${short(r014, 50)}->${short(nx14.range, 50)} prev=${pv14.r.method}->${short(pv14.range, 50)} focus=${short(fB14, 70)}->${short(fA14, 70)} loupe=${loupe14?.ariaLabel || 'none'} closed=${closed14}`,
   );
+  await ensureModalClosed('before extended checks');
   try {
     await runExtendedChecks(ctx);
   } catch (e) {
