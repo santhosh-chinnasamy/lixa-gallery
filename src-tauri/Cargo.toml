@@ -1,6 +1,6 @@
 [package]
 name = "lixa-gallery"
-version = "0.8.0"
+version = "0.9.0"
 description = "Select your favorite photos and export"
 authors = ["santhosh-chinnasamy"]
 edition = "2021"
@@ -45,7 +45,7 @@ members = [
 resolver = "2"
 
 [workspace.package]
-version = "0.8.0"
+version = "0.9.0"
 description = "Select your favorite photos and export"
 authors = ["santhosh-chinnasamy"]
 edition = "2021"
