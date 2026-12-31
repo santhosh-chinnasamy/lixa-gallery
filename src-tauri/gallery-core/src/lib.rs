@@ -5,6 +5,7 @@ pub mod formats;
 pub mod fs;
 pub mod image;
 pub mod models;
+pub mod phash;
 pub mod repos;
 pub mod thumbnail_cache;
 pub mod work;

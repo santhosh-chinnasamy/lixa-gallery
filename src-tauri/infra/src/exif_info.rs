@@ -36,6 +36,10 @@ impl ParsedExif {
         take(&mut self.info.aperture, &other.info.aperture);
         take(&mut self.info.shutter, &other.info.shutter);
         take(&mut self.info.iso, &other.info.iso);
+        take(
+            &mut self.info.exposure_bias_ev,
+            &other.info.exposure_bias_ev,
+        );
         take(&mut self.info.date, &other.info.date);
         take(&mut self.info.captured_at, &other.info.captured_at);
         take(&mut self.info.captured_subsec, &other.info.captured_subsec);
@@ -126,6 +130,7 @@ fn parsed_from_exif(exif: &exif::Exif) -> ParsedExif {
     let iso = field(exif, exif::Tag::PhotographicSensitivity)
         .and_then(uint)
         .filter(|iso| *iso > 0);
+    let exposure_bias_ev = field(exif, exif::Tag::ExposureBiasValue).and_then(exposure_bias_ev);
 
     let date_text = field(exif, exif::Tag::DateTimeOriginal).and_then(text);
     let subsec_text = field(exif, exif::Tag::SubSecTimeOriginal).and_then(text);
@@ -159,6 +164,7 @@ fn parsed_from_exif(exif: &exif::Exif) -> ParsedExif {
             aperture,
             shutter,
             iso,
+            exposure_bias_ev,
             date,
             captured_at,
             captured_subsec,
@@ -216,6 +222,26 @@ fn rational(field: &exif::Field) -> Option<(u32, u32)> {
         }
         _ => None,
     }
+}
+
+fn exposure_bias_ev(field: &exif::Field) -> Option<f32> {
+    exposure_bias_from_value(&field.value)
+}
+
+fn exposure_bias_from_value(value: &exif::Value) -> Option<f32> {
+    let exif::Value::SRational(values) = value else {
+        return None;
+    };
+    let ratio = values.first()?;
+    if ratio.denom == 0 {
+        return None;
+    }
+    let ev = ratio.num as f32 / ratio.denom as f32;
+    if !ev.is_finite() {
+        return None;
+    }
+    let rounded = (ev * 100.0).round() / 100.0;
+    Some(if rounded == 0.0 { 0.0 } else { rounded })
 }
 
 fn camera_name(make: Option<String>, model: Option<String>) -> Option<String> {
@@ -403,5 +429,27 @@ mod tests {
     fn upright_orientation_is_not_a_panel_field() {
         assert!(orientation_label(1).is_none());
         assert_eq!(orientation_label(8).as_deref(), Some("Rotated 270°"));
+    }
+
+    #[test]
+    fn exposure_bias_parses_srational_ev_values() {
+        let srational = |num, denom| exif::Value::SRational(vec![exif::SRational { num, denom }]);
+        assert_eq!(exposure_bias_from_value(&srational(3, 2)), Some(1.5));
+        assert_eq!(exposure_bias_from_value(&srational(2, 3)), Some(0.67));
+        assert_eq!(exposure_bias_from_value(&srational(-4, 3)), Some(-1.33));
+        assert_eq!(exposure_bias_from_value(&srational(-1, 1)), Some(-1.0));
+        assert_eq!(exposure_bias_from_value(&srational(0, 1)), Some(0.0));
+
+        // Tiny negative values round to negative zero, which must normalize.
+        let normalized = exposure_bias_from_value(&srational(-1, 1000)).unwrap();
+        assert_eq!(normalized, 0.0);
+        assert!(normalized.is_sign_positive());
+    }
+
+    #[test]
+    fn exposure_bias_rejects_zero_denominator_and_wrong_value_type() {
+        let zero_denom = exif::Value::SRational(vec![exif::SRational { num: 1, denom: 0 }]);
+        assert_eq!(exposure_bias_from_value(&zero_denom), None);
+        assert_eq!(exposure_bias_from_value(&exif::Value::Ascii(vec![])), None);
     }
 }

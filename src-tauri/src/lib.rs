@@ -282,7 +282,8 @@ pub fn run() {
             commands::get_disk_free_space,
             commands::sync_photo_xmp,
             commands::import_folder_xmp,
-            commands::export_folder_xmp
+            commands::export_folder_xmp,
+            commands::get_folder_hashes
         ])
         .setup(|app| {
             let app_handle = app.handle().clone();
@@ -335,6 +336,8 @@ pub fn run() {
                 let marks = std::sync::Arc::new(db::SqliteFavouriteRepository::new(pool.clone()));
                 let photo_marks_repo =
                     std::sync::Arc::new(db::SqlitePhotoMarksRepository::new(pool.clone()));
+                let photo_hash_repo =
+                    std::sync::Arc::new(db::SqlitePhotoHashRepository::new(pool.clone()));
                 let workspace_repo = std::sync::Arc::new(db::SqliteWorkspaceRepository::new(pool));
                 let image_processor = std::sync::Arc::new(infra::image::RayonImageProcessor::new());
                 let benchmark_logger =
@@ -357,6 +360,11 @@ pub fn run() {
                     std::sync::Arc::new(infra::xmp::FsXmpSidecarStore),
                     marks.clone(),
                     photo_marks_repo.clone(),
+                    fs.clone(),
+                );
+                let hash = services::hash_service::HashService::new(
+                    photo_hash_repo,
+                    std::sync::Arc::new(infra::phash::ThumbnailDHasher),
                     fs.clone(),
                 );
                 let favourite = services::favourite_service::FavouriteService::new(
@@ -385,6 +393,7 @@ pub fn run() {
                 app_handle.manage(AppState {
                     gallery,
                     favourite,
+                    hash,
                     xmp,
                     thumbnail_path: thumbnail_path.to_string_lossy().to_string(),
                     export_cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
