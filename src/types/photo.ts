@@ -1,4 +1,5 @@
 export type { CullFlag, PhotoCullState } from '../lib/cull';
+export type { GroupingMode } from '../lib/photoGroups';
 
 export type ColorLabel = 'red' | 'yellow' | 'green' | 'blue' | 'purple';
 
@@ -21,6 +22,12 @@ export interface ExifInfo {
   width?: number;
   height?: number;
   orientation?: string;
+  exposure_bias_ev?: number;
+}
+
+export interface PhotoHash {
+  path: string;
+  dhash: string;
 }
 
 export interface PhotoMetadata {

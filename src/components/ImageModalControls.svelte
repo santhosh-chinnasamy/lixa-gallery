@@ -16,6 +16,10 @@
   import LockOpen from '@lucide/svelte/icons/lock-open';
   import Undo2 from '@lucide/svelte/icons/undo-2';
   import Star from '@lucide/svelte/icons/star';
+  import Layers from '@lucide/svelte/icons/layers';
+  import Copy from '@lucide/svelte/icons/copy';
+  import Shield from '@lucide/svelte/icons/shield';
+  import type { CompareMode } from '$lib/compareModel';
   import type { ColorLabel } from '../types/photo';
   import { labelSwatchClass } from '../stores/photoMarksStore';
 
@@ -48,6 +52,9 @@
     onToggleInfo,
     onStartSlideshow,
     showUI = true,
+    stackContext = null,
+    onOpenCompareMode = undefined,
+    onPickStackWinnerFromHud = undefined,
   }: {
     currentIndex: number;
     totalPhotos: number;
@@ -77,6 +84,13 @@
     onToggleInfo: () => void;
     onStartSlideshow?: () => void;
     showUI?: boolean;
+    stackContext?: {
+      kind: 'burst' | 'duplicate' | 'bracket';
+      position: number;
+      total: number;
+    } | null;
+    onOpenCompareMode?: ((mode: CompareMode) => void) | undefined;
+    onPickStackWinnerFromHud?: (() => void) | undefined;
   } = $props();
 
   const buttonClass =
@@ -88,8 +102,34 @@
   let menuRoot = $state<HTMLElement | null>(null);
   let triggerBtn = $state<HTMLButtonElement | null>(null);
   let menuItemBtn = $state<HTMLButtonElement | null>(null);
+  let stackMenuOpen = $state(false);
+  let stackMenuRoot = $state<HTMLElement | null>(null);
+
+  const isBracketStack = $derived(stackContext?.kind === 'bracket');
+  const stackLabel = $derived.by(() => {
+    if (!stackContext) return '';
+    if (stackContext.kind === 'bracket') {
+      return t('viewer.stackExposure', { total: stackContext.total });
+    }
+    if (stackContext.kind === 'duplicate') {
+      return t('viewer.stackDuplicate', {
+        position: stackContext.position,
+        total: stackContext.total,
+      });
+    }
+    return t('viewer.stackBurst', {
+      position: stackContext.position,
+      total: stackContext.total,
+    });
+  });
 
   function handleOverflowKeydown(event: KeyboardEvent) {
+    if (stackMenuOpen && event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      stackMenuOpen = false;
+      return;
+    }
     if (!overflowOpen) return;
     if (event.key === 'Escape') {
       event.preventDefault();
@@ -103,6 +143,15 @@
   }
 
   function handleOverflowOutsideClick(event: MouseEvent) {
+    if (stackMenuOpen) {
+      const stackTarget = event.target;
+      if (
+        stackTarget instanceof Node &&
+        !stackMenuRoot?.contains(stackTarget)
+      ) {
+        stackMenuOpen = false;
+      }
+    }
     if (!overflowOpen) return;
     const target = event.target;
     if (target instanceof Node && !menuRoot?.contains(target)) {
@@ -113,6 +162,9 @@
   $effect(() => {
     if (!showUI && overflowOpen) {
       overflowOpen = false;
+    }
+    if (!showUI && stackMenuOpen) {
+      stackMenuOpen = false;
     }
   });
 </script>
@@ -148,6 +200,99 @@
       >
         {currentIndex + 1} / {totalPhotos}
       </div>
+
+      {#if stackContext && stackContext.total > 1}
+        <div class="relative" bind:this={stackMenuRoot}>
+          <button
+            type="button"
+            class="inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-sm px-1.5 text-xs font-medium text-[var(--lx-fg)] transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--lx-accent)]"
+            aria-haspopup="menu"
+            aria-expanded={stackMenuOpen}
+            aria-label={t('viewer.stackActions')}
+            title={t('viewer.stackActions')}
+            onclick={() => (stackMenuOpen = !stackMenuOpen)}
+          >
+            {#if stackContext.kind === 'bracket'}
+              <Shield size={13} aria-hidden="true" class="shrink-0" />
+            {:else if stackContext.kind === 'duplicate'}
+              <Copy size={13} aria-hidden="true" class="shrink-0" />
+            {:else}
+              <Layers size={13} aria-hidden="true" class="shrink-0" />
+            {/if}
+            <span class="tabular-nums">{stackLabel}</span>
+          </button>
+
+          {#if stackMenuOpen}
+            <div
+              role="menu"
+              aria-label={t('viewer.stackActions')}
+              class="absolute bottom-full left-0 z-30 mb-2 min-w-52 rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                class="flex w-full items-center gap-2 whitespace-nowrap rounded-sm px-2 py-1.5 text-left text-xs transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--lx-accent)]"
+                onclick={() => {
+                  stackMenuOpen = false;
+                  onOpenCompareMode?.('compare');
+                }}
+              >
+                <span class="flex-1">{t('compare.modeCompare')}</span>
+                <span class="text-[11px] tabular-nums text-muted-foreground"
+                  >C</span
+                >
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                class="flex w-full items-center gap-2 whitespace-nowrap rounded-sm px-2 py-1.5 text-left text-xs transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--lx-accent)]"
+                onclick={() => {
+                  stackMenuOpen = false;
+                  onOpenCompareMode?.('duel');
+                }}
+              >
+                <span class="flex-1">{t('compare.modeDuel')}</span>
+                <span class="text-[11px] tabular-nums text-muted-foreground"
+                  >D</span
+                >
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                class="flex w-full items-center gap-2 whitespace-nowrap rounded-sm px-2 py-1.5 text-left text-xs transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--lx-accent)]"
+                onclick={() => {
+                  stackMenuOpen = false;
+                  onOpenCompareMode?.('fourup');
+                }}
+              >
+                <span class="flex-1">{t('compare.modeFourUp')}</span>
+                <span class="text-[11px] tabular-nums text-muted-foreground"
+                  >Q</span
+                >
+              </button>
+              <div class="my-1 h-px bg-border" role="separator"></div>
+              <button
+                type="button"
+                role="menuitem"
+                class="flex w-full items-center gap-2 whitespace-nowrap rounded-sm px-2 py-1.5 text-left text-xs transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--lx-accent)] disabled:cursor-not-allowed disabled:opacity-40"
+                disabled={isBracketStack}
+                title={isBracketStack
+                  ? t('grouping.bracketProtected')
+                  : t('compare.rejectRestTitle')}
+                onclick={() => {
+                  stackMenuOpen = false;
+                  onPickStackWinnerFromHud?.();
+                }}
+              >
+                <span class="flex-1">{t('compare.rejectRest')}</span>
+                <span class="text-[11px] tabular-nums text-muted-foreground"
+                  >Shift+P</span
+                >
+              </button>
+            </div>
+          {/if}
+        </div>
+      {/if}
 
       <button
         type="button"

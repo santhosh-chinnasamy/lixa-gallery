@@ -1,6 +1,7 @@
 <script lang="ts">
   import ImageCard from './ImageCard.svelte';
   import ImageModal from './ImageModal.svelte';
+  import CompareOverlay from './CompareOverlay.svelte';
   import SlideshowModal from './SlideshowModal.svelte';
   import ControlBar from './ControlBar.svelte';
   import type { PhotoMetadata } from '../types/photo';
@@ -13,7 +14,7 @@
   import { createVirtualizer } from '@tanstack/svelte-virtual';
   import { immediateSubfolders } from '$lib/folderEmptyState';
   import { GRID_CELL_PADDING_PX, computeGridLayout } from '$lib/gridLayout';
-  import { onMount, tick, untrack } from 'svelte';
+  import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { get } from 'svelte/store';
   import {
     searchQuery,
@@ -26,9 +27,26 @@
     cullFilter,
     cullFlags,
     autoAdvance,
+    burstGapMs,
+    expandedGroupIds,
+    folderGeneration,
+    groupingMode,
     pendingResumePhotoPath,
     folderSessions,
+    photoHashes,
+    photoHashesLoading,
+    stacksOnly,
+    groupingStats,
   } from '../stores/galleryStore';
+  import { toasts } from '../stores/toastStore';
+  import { t, tp } from '$lib/i18n';
+  import {
+    buildPhotoGroups,
+    flattenVisibleGroups,
+    planRejectRestOfGroup,
+    type PhotoGroup,
+  } from '$lib/photoGroups';
+  import { initialCompareSelection, type CompareMode } from '$lib/compareModel';
   import { loadSubfolder } from './common/ImageOperations';
   import FolderIcon from '@lucide/svelte/icons/folder';
   import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
@@ -183,8 +201,200 @@
     return next;
   });
 
+  // Grouping only applies to the main library grid. When it is off,
+  // displayedPhotos is the exact processedPhotos reference (no copy).
+  const groupingActive = $derived(
+    !fromFavourites && !embedded && $groupingMode !== 'off',
+  );
+  const groupedAll = $derived.by(() =>
+    groupingActive
+      ? buildPhotoGroups(processedPhotos, $groupingMode, $photoHashes, {
+          burstGapMs: $burstGapMs,
+          cullFlags: $cullFlags,
+        })
+      : [],
+  );
+  const grouped = $derived.by(() =>
+    !groupingActive
+      ? []
+      : $stacksOnly
+        ? groupedAll.filter((g) => g.members.length > 1)
+        : groupedAll,
+  );
+  const entries = $derived.by(() =>
+    groupingActive ? flattenVisibleGroups(grouped, $expandedGroupIds) : [],
+  );
+  const displayedPhotos = $derived.by(() =>
+    groupingActive ? entries.map((entry) => entry.photo) : processedPhotos,
+  );
+  const burstStackCount = $derived(
+    groupedAll.filter((group) => group.kind === 'burst').length,
+  );
+  const bracketCount = $derived(
+    groupedAll.filter((group) => group.kind === 'bracket').length,
+  );
+  const duplicateStackCount = $derived(
+    groupedAll.filter((group) => group.kind === 'duplicate').length,
+  );
+  const hashedCount = $derived.by(() => {
+    let count = 0;
+    for (const photo of photoList) {
+      if ($photoHashes.has(photo.path)) count++;
+    }
+    return count;
+  });
+
+  $effect(() => {
+    if (embedded || fromFavourites) return;
+    groupingStats.set({
+      burstStackCount,
+      bracketCount,
+      duplicateStackCount,
+      hashedCount,
+      totalCount: photoList.length,
+      isHashing: $photoHashesLoading,
+    });
+  });
+
+  onDestroy(() => {
+    if (!embedded && !fromFavourites) {
+      groupingStats.set({
+        burstStackCount: 0,
+        bracketCount: 0,
+        duplicateStackCount: 0,
+        hashedCount: 0,
+        totalCount: 0,
+        isHashing: false,
+      });
+    }
+  });
+
+  // Collapse any expanded stacks when the folder changes.
+  $effect(() => {
+    void $currentFolder;
+    expandedGroupIds.clear();
+  });
+
+  // Load duplicate hashes immediately when duplicates mode is enabled
+  // for a folder, and remember the thumbnail revision at load time so
+  // the debounced refresh below does not duplicate this load.
+  let lastHashLoadRevision = -1;
+  $effect(() => {
+    if (fromFavourites || embedded || $groupingMode !== 'duplicates') return;
+    const folder = $currentFolder;
+    if (!folder) return;
+    const generation = $folderGeneration;
+    lastHashLoadRevision = untrack(() => $photosRevision);
+    void photoHashes.loadForFolder(folder, generation);
+  });
+
+  // Debounced refresh: newly materialized thumbnails bump
+  // $photosRevision; schedule one reload 800ms after changes settle
+  // while coverage is incomplete. Revisions seen during a load are
+  // picked up when it finishes, without polling when nothing changes.
+  $effect(() => {
+    void $photosRevision;
+    const loading = $photoHashesLoading;
+    if (fromFavourites || embedded || $groupingMode !== 'duplicates') return;
+    const folder = $currentFolder;
+    if (!folder || loading) return;
+    if (untrack(() => hashedCount >= photoList.length)) return;
+    const revision = untrack(() => $photosRevision);
+    if (revision === lastHashLoadRevision) return;
+    lastHashLoadRevision = revision;
+    const generation = untrack(() => $folderGeneration);
+    const timer = setTimeout(() => {
+      void photoHashes.loadForFolder(folder, generation);
+    }, 800);
+    return () => clearTimeout(timer);
+  });
+
+  function findGroupForPhoto(path: string): PhotoGroup | null {
+    if (!groupingActive) return null;
+    return (
+      groupedAll.find((group) =>
+        group.members.some((member) => member.path === path),
+      ) ?? null
+    );
+  }
+
+  function stackContextFor(photo: PhotoMetadata) {
+    const group = findGroupForPhoto(photo.path);
+    if (!group || group.members.length <= 1) return null;
+    const memberIdx = group.members.findIndex(
+      (member) => member.path === photo.path,
+    );
+    if (memberIdx < 0) return null;
+    return {
+      kind: group.kind as 'burst' | 'duplicate' | 'bracket',
+      position: memberIdx + 1,
+      total: group.members.length,
+    };
+  }
+
+  let compareOpen = $state(false);
+  let compareMode = $state<CompareMode>('compare');
+  let comparePhotos = $state<PhotoMetadata[]>([]);
+  let compareGroup = $state<PhotoGroup | null>(null);
+  let compareGroupId = $state<string | null>(null);
+  let compareLeftIndex = $state(0);
+  let compareRightIndex = $state(1);
+
+  const activeCompareGroup = $derived(
+    compareGroupId
+      ? (groupedAll.find((g) => g.id === compareGroupId) ?? compareGroup)
+      : compareGroup,
+  );
+
+  function openCompare(nextMode: CompareMode, anchor?: PhotoMetadata) {
+    const anchorPhoto = anchor ?? displayedPhotos[activeIndex];
+    if (!anchorPhoto) return;
+    const group = findGroupForPhoto(anchorPhoto.path);
+    const sel = initialCompareSelection(anchorPhoto, group, displayedPhotos);
+    if (sel.photos.length < 2) {
+      toasts.show(t('compare.needTwoPhotos'), undefined, 'info');
+      return;
+    }
+    comparePhotos = sel.photos;
+    compareGroup = group && group.members.length > 1 ? group : null;
+    compareGroupId = compareGroup?.id ?? null;
+    compareLeftIndex = sel.leftIndex;
+    compareRightIndex = sel.rightIndex;
+    compareMode = nextMode;
+    compareOpen = true;
+  }
+
+  function toggleStack(groupId: string) {
+    expandedGroupIds.toggle(groupId);
+  }
+
+  function pickStackWinner(photo: PhotoMetadata): { text: string } | null {
+    const group = findGroupForPhoto(photo.path);
+    if (!group || group.members.length <= 1) return null;
+    const plan = planRejectRestOfGroup(group, photo.path, $cullFlags);
+    if (plan.blockedReason === 'bracket') {
+      toasts.show(t('grouping.bracketProtected'), undefined, 'info');
+      return null;
+    }
+    if (plan.changes.length === 0) return null;
+    if (!cullFlags.applyChanges(plan.changes, 'pick stack winner')) {
+      return null;
+    }
+    const text = tp(
+      plan.rejectedAdded,
+      'grouping.pickedAndRejected.one',
+      'grouping.pickedAndRejected.other',
+    );
+    toasts.show(
+      text,
+      { label: t('grouping.undo'), run: () => cullFlags.undo() },
+      'info',
+    );
+    return { text };
+  }
+
   const handleImageClick = (photo: PhotoMetadata) => {
-    const index = processedPhotos.findIndex((item) => item.path === photo.path);
+    const index = displayedPhotos.findIndex((item) => item.path === photo.path);
     if (index >= 0) activeIndex = index;
     selectedImage = photo;
   };
@@ -195,8 +405,8 @@
   };
 
   function moveTo(index: number) {
-    if (processedPhotos.length === 0) return;
-    const next = Math.max(0, Math.min(processedPhotos.length - 1, index));
+    if (displayedPhotos.length === 0) return;
+    const next = Math.max(0, Math.min(displayedPhotos.length - 1, index));
     activeIndex = next;
     focusCard = true;
     $virtualizer.scrollToIndex(next, { align: 'auto' });
@@ -212,35 +422,36 @@
 
   function markActive(action: CullAction) {
     const index = activeIndex;
-    const photo = processedPhotos[index];
+    const photo = displayedPhotos[index];
     if (!photo) return;
     const path = photo.path;
     const advance = get(autoAdvance);
     void cullFlags.apply(path, action, { toggle: !advance });
     if (!advance) return;
-    if (processedPhotos[index]?.path === path) {
-      if (index < processedPhotos.length - 1) moveTo(index + 1);
+    if (displayedPhotos[index]?.path === path) {
+      if (index < displayedPhotos.length - 1) moveTo(index + 1);
       return;
     }
-    if (processedPhotos.length > 0) {
+    if (displayedPhotos.length > 0) {
       void tick().then(() => {
-        if (processedPhotos.length > 0) {
-          moveTo(Math.min(index, processedPhotos.length - 1));
+        if (displayedPhotos.length > 0) {
+          moveTo(Math.min(index, displayedPhotos.length - 1));
         }
       });
     }
   }
 
   function onGridKeydown(event: KeyboardEvent) {
+    if (compareOpen) return;
     if (isTextEntry(event.target)) return;
     if (get(shortcutHelpOpen)) return;
     if (selectedImage || isSlideshowOpen) return;
     if (event.metaKey || event.ctrlKey || event.altKey) return;
-    if (processedPhotos.length === 0) return;
+    if (displayedPhotos.length === 0) return;
 
     const rating = ratingFromKeyEvent(event);
     if (rating !== null) {
-      const photo = processedPhotos[activeIndex];
+      const photo = displayedPhotos[activeIndex];
       if (photo) {
         event.preventDefault();
         void photoMarks.setRating(photo.path, rating);
@@ -249,7 +460,7 @@
     }
     const label = labelFromKeyEvent(event);
     if (label) {
-      const photo = processedPhotos[activeIndex];
+      const photo = displayedPhotos[activeIndex];
       if (photo) {
         event.preventDefault();
         void photoMarks.toggleLabel(photo.path, label);
@@ -274,7 +485,7 @@
       moveTo(0);
     } else if (shortcutMatches(event, 'end')) {
       event.preventDefault();
-      moveTo(processedPhotos.length - 1);
+      moveTo(displayedPhotos.length - 1);
     } else if (shortcutMatches(event, 'page-down')) {
       event.preventDefault();
       moveTo(activeIndex + pageStride());
@@ -283,8 +494,29 @@
       moveTo(activeIndex - pageStride());
     } else if (shortcutMatches(event, 'open-viewer')) {
       event.preventDefault();
-      const photo = processedPhotos[activeIndex];
+      const photo = displayedPhotos[activeIndex];
       if (photo) selectedImage = photo;
+    } else if (shortcutMatches(event, 'toggle-stack')) {
+      event.preventDefault();
+      if (groupingActive) {
+        const entry = entries[activeIndex];
+        if (entry && entry.stackSize > 1) {
+          toggleStack(entry.group.id);
+        }
+      }
+    } else if (shortcutMatches(event, 'compare')) {
+      event.preventDefault();
+      openCompare('compare');
+    } else if (shortcutMatches(event, 'burst-duel')) {
+      event.preventDefault();
+      openCompare('duel');
+    } else if (shortcutMatches(event, 'four-up')) {
+      event.preventDefault();
+      openCompare('fourup');
+    } else if (shortcutMatches(event, 'pick-stack-winner')) {
+      event.preventDefault();
+      const photo = displayedPhotos[activeIndex];
+      if (photo) pickStackWinner(photo);
     } else if (shortcutMatches(event, 'pick')) {
       event.preventDefault();
       markActive('pick');
@@ -356,7 +588,7 @@
   }
 
   $effect(() => {
-    const count = processedPhotos.length;
+    const count = displayedPhotos.length;
     const el = galleryContainer;
     const size = $gridSize;
     const lanes = columns;
@@ -425,7 +657,7 @@
     let settleTimer = 0;
     const recover = () => {
       const api = get(virtualizer);
-      const count = untrack(() => processedPhotos.length);
+      const count = untrack(() => displayedPhotos.length);
       if (count === 0) return;
       const visible = api.getVirtualItems().length;
       const rowH = untrack(() => Math.ceil(rowHeight));
@@ -486,7 +718,7 @@
   });
 
   $effect(() => {
-    const length = processedPhotos.length;
+    const length = displayedPhotos.length;
     if (length === 0) {
       activeIndex = 0;
       return;
@@ -495,8 +727,8 @@
   });
 
   $effect(() => {
-    if (!focusCard || selectedImage || isSlideshowOpen) return;
-    if (processedPhotos.length === 0) {
+    if (!focusCard || selectedImage || isSlideshowOpen || compareOpen) return;
+    if (displayedPhotos.length === 0) {
       focusCard = false;
       return;
     }
@@ -518,7 +750,7 @@
 
   $effect(() => {
     if (!selectedImage) return;
-    const index = processedPhotos.findIndex(
+    const index = displayedPhotos.findIndex(
       (photo) => photo.path === selectedImage?.path,
     );
     if (index >= 0) activeIndex = index;
@@ -542,7 +774,7 @@
       pendingResumePhotoPath.set(null);
       return;
     }
-    const index = processedPhotos.findIndex((photo) => photo.path === pending);
+    const index = displayedPhotos.findIndex((photo) => photo.path === pending);
     if (index < 0) return;
     activeIndex = index;
     pendingResumePhotoPath.set(null);
@@ -561,7 +793,7 @@
     if (!folder || photoList.length === 0) return;
     const totalCount = photoList.length;
     const index = activeIndex;
-    const list = processedPhotos;
+    const list = displayedPhotos;
     const filter = $cullFilter;
     const by = $sortBy;
     const order = $sortOrder;
@@ -598,7 +830,7 @@
   {#if !embedded}
     <ControlBar
       onStartSlideshow={() => (isSlideshowOpen = true)}
-      canStartSlideshow={processedPhotos.length > 0}
+      canStartSlideshow={displayedPhotos.length > 0}
       photoCount={photoList.length}
       {pickedCount}
     />
@@ -614,7 +846,7 @@
         class="h-0 w-full overflow-hidden"
         aria-hidden="true"
       ></div>
-      {#if processedPhotos.length === 0}
+      {#if displayedPhotos.length === 0}
         <div class="flex h-full min-h-[400px] items-center justify-center">
           {#if photoList.length === 0 && subfolders.length > 0}
             <div
@@ -676,7 +908,10 @@
           style="height: {$virtualizer.getTotalSize()}px;"
         >
           {#each $virtualizer.getVirtualItems() as virtualItem (virtualItem.key)}
-            {@const photo = processedPhotos[virtualItem.index]}
+            {@const photo = displayedPhotos[virtualItem.index]}
+            {@const entry = groupingActive
+              ? entries[virtualItem.index]
+              : undefined}
             <div
               style="position: absolute; top: 0; left: 0; transform: translateY({virtualItem.start}px) translateX({virtualItem.lane *
                 columnWidth}px); width: {columnWidth}px; height: {virtualItem.size}px; padding: {GRID_CELL_PADDING_PX}px; display: flex; justify-content: center; contain: layout style paint;"
@@ -692,6 +927,17 @@
                     galleryIndex={virtualItem.index}
                     {handleImageClick}
                     isVisible={true}
+                    stackSize={entry?.stackSize ?? 1}
+                    stackKind={entry && entry.group.kind !== 'single'
+                      ? entry.group.kind
+                      : undefined}
+                    stackExpanded={entry?.isExpandedMember ?? false}
+                    stackPosition={entry?.stackPosition ?? 1}
+                    stackPickedCount={entry?.group.pickedCount ?? 0}
+                    stackRejectedCount={entry?.group.rejectedCount ?? 0}
+                    onToggleStack={entry && entry.stackSize > 1
+                      ? () => toggleStack(entry.group.id)
+                      : undefined}
                   />
                 {/if}
               </div>
@@ -705,13 +951,32 @@
 
 <ImageModal
   bind:selectedImage
-  photos={processedPhotos}
+  photos={displayedPhotos}
+  onPickStackWinner={groupingActive ? pickStackWinner : undefined}
+  {compareOpen}
+  stackContextByPath={groupingActive ? stackContextFor : undefined}
+  onOpenCompare={openCompare}
   onClose={handleCloseModal}
+/>
+
+<CompareOverlay
+  bind:open={compareOpen}
+  bind:mode={compareMode}
+  photos={comparePhotos}
+  group={activeCompareGroup}
+  initialLeftIndex={compareLeftIndex}
+  initialRightIndex={compareRightIndex}
+  onClose={() => (compareOpen = false)}
+  onOpenLoupe={(photo) => {
+    compareOpen = false;
+    selectedImage = photo;
+  }}
+  onPickStackWinner={groupingActive ? pickStackWinner : undefined}
 />
 
 <SlideshowModal
   bind:open={isSlideshowOpen}
-  photos={processedPhotos}
+  photos={displayedPhotos}
   startIndex={activeIndex}
   onClose={() => (isSlideshowOpen = false)}
 />

@@ -25,7 +25,17 @@ import {
   type FolderSession,
   type FolderSessionMap,
 } from '../lib/sessionState';
-import type { FavouriteFolderGroup, PhotoMetadata } from '../types/photo';
+import {
+  BURST_GAP_OPTIONS_MS,
+  DEFAULT_BURST_GAP_MS,
+  type BurstGapMs,
+  type GroupingMode,
+} from '../lib/photoGroups';
+import type {
+  FavouriteFolderGroup,
+  PhotoHash,
+  PhotoMetadata,
+} from '../types/photo';
 import { toasts } from './toastStore';
 
 export interface FolderStats {
@@ -185,6 +195,163 @@ function createCullFilterStore() {
 }
 
 export const cullFilter = createCullFilterStore();
+
+function createGroupingModeStore() {
+  const STORAGE_KEY = 'grouping_mode';
+  const stored =
+    typeof localStorage !== 'undefined'
+      ? localStorage.getItem(STORAGE_KEY)
+      : null;
+  const initial: GroupingMode =
+    stored === 'bursts' || stored === 'duplicates' || stored === 'off'
+      ? stored
+      : 'off';
+  const { subscribe, set } = writable<GroupingMode>(initial);
+  return {
+    subscribe,
+    set: (mode: GroupingMode) => {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(STORAGE_KEY, mode);
+      }
+      set(mode);
+    },
+  };
+}
+
+export const groupingMode = createGroupingModeStore();
+
+function createBurstGapStore() {
+  const STORAGE_KEY = 'burst_gap_ms';
+  const stored =
+    typeof localStorage !== 'undefined'
+      ? Number(localStorage.getItem(STORAGE_KEY))
+      : Number.NaN;
+  const initial: BurstGapMs = (
+    BURST_GAP_OPTIONS_MS as readonly number[]
+  ).includes(stored)
+    ? (stored as BurstGapMs)
+    : DEFAULT_BURST_GAP_MS;
+  const { subscribe, set } = writable<BurstGapMs>(initial);
+  return {
+    subscribe,
+    set: (gapMs: BurstGapMs) => {
+      if (!(BURST_GAP_OPTIONS_MS as readonly number[]).includes(gapMs)) return;
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(STORAGE_KEY, gapMs.toString());
+      }
+      set(gapMs);
+    },
+  };
+}
+
+export const burstGapMs = createBurstGapStore();
+
+function createStacksOnlyStore() {
+  const STORAGE_KEY = 'grouping_stacks_only';
+  const stored =
+    typeof localStorage !== 'undefined'
+      ? localStorage.getItem(STORAGE_KEY)
+      : null;
+  const { subscribe, set } = writable<boolean>(stored === 'true');
+  return {
+    subscribe,
+    set: (enabled: boolean) => {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(STORAGE_KEY, enabled ? 'true' : 'false');
+      }
+      set(enabled);
+    },
+  };
+}
+
+export const stacksOnly = createStacksOnlyStore();
+
+export interface GroupingStats {
+  burstStackCount: number;
+  bracketCount: number;
+  duplicateStackCount: number;
+  hashedCount: number;
+  totalCount: number;
+  isHashing: boolean;
+}
+
+function emptyGroupingStats(): GroupingStats {
+  return {
+    burstStackCount: 0,
+    bracketCount: 0,
+    duplicateStackCount: 0,
+    hashedCount: 0,
+    totalCount: 0,
+    isHashing: false,
+  };
+}
+
+export const groupingStats = writable<GroupingStats>(emptyGroupingStats());
+
+function createExpandedGroupIdsStore() {
+  const { subscribe, update, set } = writable<Set<string>>(new Set());
+  return {
+    subscribe,
+    toggle: (id: string) =>
+      update((ids) => {
+        const next = new Set(ids);
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+        return next;
+      }),
+    clear: () => set(new Set()),
+  };
+}
+
+export const expandedGroupIds = createExpandedGroupIdsStore();
+
+export const photoHashesLoading = writable<boolean>(false);
+
+function createPhotoHashesStore() {
+  const hashes = writable<Map<string, string>>(new Map());
+  let activeRequestId = 0;
+  return {
+    subscribe: hashes.subscribe,
+    loading: photoHashesLoading,
+    async loadForFolder(folder: string, generation?: number) {
+      const requestId = ++activeRequestId;
+      photoHashesLoading.set(true);
+      const isStale = () =>
+        requestId !== activeRequestId ||
+        get(currentFolder) !== folder ||
+        (generation !== undefined && generation !== get(folderGeneration));
+      try {
+        const rows = await invoke<PhotoHash[]>('get_folder_hashes', {
+          folder,
+        });
+        if (isStale()) return;
+        const next = new Map<string, string>();
+        for (const row of rows) {
+          if (row?.path && typeof row.dhash === 'string') {
+            next.set(row.path, row.dhash);
+          }
+        }
+        hashes.set(next);
+      } catch (error) {
+        if (isStale()) return;
+        const message = `Couldn't load duplicate hashes. ${errorText(error)}`;
+        reportError(message);
+        toasts.show(message);
+      } finally {
+        if (requestId === activeRequestId) {
+          photoHashesLoading.set(false);
+        }
+      }
+    },
+    clear() {
+      activeRequestId++;
+      hashes.set(new Map());
+      photoHashesLoading.set(false);
+    },
+  };
+}
+
+export const photoHashes = createPhotoHashesStore();
 
 export type FolderSessionUpdate = Partial<
   Pick<
@@ -464,6 +631,12 @@ function createCullFlagStore() {
       const recorded = history.record(changes, label);
       syncHistoryState();
       return recorded;
+    },
+    applyChanges: (changes: CullFlagChange[], label?: string) => {
+      if (!history.record(changes, label)) return false;
+      syncHistoryState();
+      applyBatch(changes, 'redo');
+      return true;
     },
     initialize: async () => {
       try {
@@ -754,6 +927,9 @@ export function clearPhotos() {
   folderGeneration.set(0);
   folderTree.set(null);
   expandedFolders.clear();
+  expandedGroupIds.clear();
+  photoHashes.clear();
+  groupingStats.set(emptyGroupingStats());
 }
 
 /**
