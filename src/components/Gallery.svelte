@@ -12,6 +12,7 @@
   } from '$lib/photoOrder';
   import { createVirtualizer } from '@tanstack/svelte-virtual';
   import { immediateSubfolders } from '$lib/folderEmptyState';
+  import { GRID_CELL_PADDING_PX, computeGridLayout } from '$lib/gridLayout';
   import { onMount, tick, untrack } from 'svelte';
   import { get } from 'svelte/store';
   import {
@@ -81,13 +82,12 @@
           .length,
   );
 
-  // Bucket width so scrollbar / sub-pixel jitter cannot flip column count.
-  let widthBucket = $derived(Math.floor(containerWidth / 16) * 16);
-  let columns = $derived(
-    widthBucket > 0
-      ? Math.max(1, Math.floor(widthBucket / ($gridSize + 16)))
-      : 1,
-  );
+  // Bucket-scoped layout so scrollbar / sub-pixel jitter cannot flip
+  // the column count, and rowHeight always covers the stretched card.
+  const gridLayout = $derived(computeGridLayout(containerWidth, $gridSize));
+  const columns = $derived(gridLayout.columns);
+  const columnWidth = $derived(gridLayout.columnWidth);
+  const rowHeight = $derived(gridLayout.rowHeight);
 
   let subfolders = $derived(immediateSubfolders($folderTree, $currentFolder));
 
@@ -203,7 +203,6 @@
   }
 
   function pageStride() {
-    const rowHeight = $gridSize + 48;
     const rows = Math.max(
       1,
       Math.floor((galleryContainer?.clientHeight ?? rowHeight) / rowHeight),
@@ -339,7 +338,13 @@
   // which would re-run this effect forever and freeze the UI.
   // Also skip no-op updates: measure() can nudge width → columns → effect,
   // which pegged WebKit when Favourites rendered ~100+ cards.
-  let lastVirtualOpts = { count: -1, size: -1, lanes: -1, hasEl: false };
+  let lastVirtualOpts = {
+    count: -1,
+    size: -1,
+    lanes: -1,
+    hasEl: false,
+    rowHeight: -1,
+  };
   let measureRaf = 0;
 
   function scheduleMeasure() {
@@ -355,6 +360,7 @@
     const el = galleryContainer;
     const size = $gridSize;
     const lanes = columns;
+    const rowHeightPx = Math.ceil(rowHeight);
     const hasEl = !!el;
     const overscan = embedded ? 2 : 4;
 
@@ -364,7 +370,8 @@
         prev.count === count &&
         prev.size === size &&
         prev.lanes === lanes &&
-        prev.hasEl === hasEl
+        prev.hasEl === hasEl &&
+        prev.rowHeight === rowHeightPx
       ) {
         return;
       }
@@ -375,19 +382,26 @@
         prev.hasEl === hasEl &&
         prev.lanes !== lanes;
 
-      lastVirtualOpts = { count, size, lanes, hasEl };
+      const rowHeightOnly =
+        prev.count === count &&
+        prev.size === size &&
+        prev.hasEl === hasEl &&
+        prev.lanes === lanes &&
+        prev.rowHeight !== rowHeightPx;
+
+      lastVirtualOpts = { count, size, lanes, hasEl, rowHeight: rowHeightPx };
 
       const api = get(virtualizer);
       api.setOptions({
         count,
         getScrollElement: () => el,
-        estimateSize: () => size + 48,
+        estimateSize: () => rowHeightPx,
         overscan,
         lanes,
       });
       if (!el || count === 0) return;
 
-      if (lanesOnly) {
+      if (lanesOnly || rowHeightOnly) {
         scheduleMeasure();
       } else {
         queueMicrotask(() => api.measure());
@@ -414,7 +428,7 @@
       const count = untrack(() => processedPhotos.length);
       if (count === 0) return;
       const visible = api.getVirtualItems().length;
-      const rowH = untrack(() => $gridSize) + 48;
+      const rowH = untrack(() => Math.ceil(rowHeight));
       const viewportRows = Math.max(
         1,
         Math.ceil(el.clientHeight / Math.max(rowH, 1)),
@@ -663,10 +677,9 @@
         >
           {#each $virtualizer.getVirtualItems() as virtualItem (virtualItem.key)}
             {@const photo = processedPhotos[virtualItem.index]}
-            {@const columnWidth = columns > 0 ? containerWidth / columns : 0}
             <div
               style="position: absolute; top: 0; left: 0; transform: translateY({virtualItem.start}px) translateX({virtualItem.lane *
-                columnWidth}px); width: {columnWidth}px; height: {virtualItem.size}px; padding: 4px; display: flex; justify-content: center; contain: layout style paint;"
+                columnWidth}px); width: {columnWidth}px; height: {virtualItem.size}px; padding: {GRID_CELL_PADDING_PX}px; display: flex; justify-content: center; contain: layout style paint;"
             >
               <div
                 style="width: 100%; max-width: calc(var(--grid-item-size) * 1.5);"
