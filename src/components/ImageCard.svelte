@@ -143,8 +143,10 @@
 </script>
 
 <Card.Root
-  class={`group relative cursor-pointer transition-colors duration-150 hover:border-foreground/30 focus-visible:outline-none focus-visible:[box-shadow:var(--focus-ring)] ${
-    isActive ? 'ring-2 ring-primary ring-offset-2 ring-offset-background' : ''
+  class={`group relative cursor-pointer transition-colors duration-150 focus-visible:outline-none focus-visible:[box-shadow:var(--focus-ring)] ${
+    isActive
+      ? 'border-transparent ring-2 ring-primary ring-offset-2 ring-offset-background'
+      : 'hover:border-foreground/30'
   }`}
   {tabindex}
   data-gallery-index={galleryIndex}
@@ -153,7 +155,7 @@
   aria-label={fileName}
   onclick={handleClick}
 >
-  <Card.Content class="relative overflow-hidden rounded-lg p-0">
+  <Card.Content class="relative overflow-hidden rounded-[11px] p-0">
     <div
       class={`relative aspect-[1/1] h-auto w-full overflow-hidden ${
         showWholeFrame ? 'bg-[var(--lx-bg-well)]' : 'bg-muted'
