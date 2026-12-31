@@ -22,7 +22,7 @@
 >
   <button
     onclick={() => handleCrumbClick($folderTree?.path || '')}
-    class="rounded-md p-1 transition-colors hover:text-foreground"
+    class="inline-flex min-h-8 min-w-8 items-center justify-center rounded-md p-1 transition-colors hover:text-foreground max-md:min-h-9 max-md:min-w-9"
     title="Root"
   >
     <House size={16} />
@@ -32,7 +32,7 @@
     <ChevronRight size={14} class="shrink-0 text-muted-foreground/40" />
     <button
       onclick={() => handleCrumbClick(crumb.path)}
-      class={`rounded-md px-1.5 py-1 transition-colors hover:bg-accent hover:text-accent-foreground ${i === crumbs.length - 1 ? 'pointer-events-none font-medium text-foreground' : ''}`}
+      class={`inline-flex min-h-8 min-w-8 items-center justify-center rounded-md px-1.5 py-1 transition-colors hover:bg-accent hover:text-accent-foreground max-md:min-h-9 max-md:min-w-9 ${i === crumbs.length - 1 ? 'pointer-events-none font-medium text-foreground' : ''}`}
     >
       {crumb.name}
     </button>

@@ -31,38 +31,44 @@
       <p class="text-sm text-muted-foreground">{t('home.loadingFolder')}</p>
     </div>
   </div>
-{:else if $currentFolder === null}
-  <LandingPage />
 {:else}
-  <div class="flex h-full overflow-hidden bg-background">
-    <!-- Main Content Area -->
-    <div class="relative flex h-full flex-grow flex-col overflow-hidden">
-      {#if $sourceStatus}
-        <SourceUnavailableBanner
-          onRetry={() => {
-            if ($sourceStatus) void loadPath($sourceStatus.path, true, true);
-          }}
-          onDismiss={clearSourceUnavailable}
-        />
-      {/if}
-      <main class="relative flex-grow overflow-y-auto bg-muted/20 p-0">
-        {#if $isLoading}
-          <div
-            class="absolute inset-0 z-20 flex items-start justify-center bg-background/60 pt-12"
-          >
+  <!-- One flex-col shell so the banner also renders on Home: clicking a
+       disconnected recent folder sets $sourceStatus while $currentFolder is
+       still null, and the banner must be visible above <LandingPage />. -->
+  <div class="flex h-full flex-col overflow-hidden bg-background">
+    {#if $sourceStatus}
+      <SourceUnavailableBanner
+        onRetry={() => {
+          if ($sourceStatus) void loadPath($sourceStatus.path, true, true);
+        }}
+        onDismiss={clearSourceUnavailable}
+      />
+    {/if}
+    {#if $currentFolder === null}
+      <div class="min-h-0 flex-1">
+        <LandingPage />
+      </div>
+    {:else}
+      <div class="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+        <main class="relative flex-grow overflow-y-auto bg-muted/20 p-0">
+          {#if $isLoading}
             <div
-              class="flex items-center gap-3 rounded-full border bg-background/90 px-4 py-2 shadow-lg"
+              class="absolute inset-0 z-20 flex items-start justify-center bg-background/60 pt-12"
             >
               <div
-                class="h-4 w-4 animate-spin rounded-full border-2 border-primary border-t-transparent"
-              ></div>
-              <span class="text-xs font-medium">Scanning Items...</span>
+                class="flex items-center gap-3 rounded-full border bg-background/90 px-4 py-2 shadow-lg"
+              >
+                <div
+                  class="h-4 w-4 animate-spin rounded-full border-2 border-primary border-t-transparent"
+                ></div>
+                <span class="text-xs font-medium">Scanning Items...</span>
+              </div>
             </div>
-          </div>
-        {/if}
-        <Gallery photos={$photos} />
-      </main>
-      <SessionStatusBar />
-    </div>
+          {/if}
+          <Gallery photos={$photos} />
+        </main>
+        <SessionStatusBar />
+      </div>
+    {/if}
   </div>
 {/if}

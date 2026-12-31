@@ -109,11 +109,11 @@
 />
 
 <div
-  class="sticky top-0 z-20 flex min-h-10 flex-nowrap items-center justify-between gap-2 border-b bg-card px-2.5 lg:px-3"
+  class="sticky top-0 z-20 flex min-h-10 flex-wrap items-center justify-between gap-2 border-b bg-card px-2.5 md:flex-nowrap lg:px-3"
 >
   <!-- Left: sidebar toggle + breadcrumbs -->
   <div class="flex min-w-0 items-center gap-1.5">
-    <Sidebar.Trigger class="shrink-0" />
+    <Sidebar.Trigger class="h-8 w-8 shrink-0 max-md:h-9 max-md:w-9" />
     <div class="min-w-0 flex-1 overflow-hidden [&>nav]:px-0 [&>nav]:py-0">
       <Breadcrumbs />
     </div>
@@ -128,7 +128,7 @@
   </div>
 
   <div
-    class="min-w-0 flex-1 self-stretch"
+    class="hidden min-w-0 flex-1 self-stretch md:block"
     data-tauri-drag-region
     aria-hidden="true"
   ></div>
@@ -136,14 +136,14 @@
   <!-- Center/left: cull filter + Advance -->
   <div class="flex shrink-0 items-center gap-1.5">
     <div
-      class="flex h-7 items-center rounded-md border bg-background p-0.5"
+      class="flex items-center rounded-md border bg-background"
       role="group"
       aria-label={t('toolbar.cullFilter')}
     >
       {#each filterOptions as option (option.value)}
         <button
           type="button"
-          class={`h-full whitespace-nowrap rounded px-2 text-[11px] font-medium transition-colors ${
+          class={`h-8 min-w-8 whitespace-nowrap rounded px-2.5 text-[11px] font-medium transition-colors max-md:h-9 max-md:min-w-9 ${
             $cullFilter === option.value
               ? 'bg-primary/10 text-primary'
               : 'text-muted-foreground hover:text-foreground'
@@ -158,7 +158,7 @@
 
     <button
       type="button"
-      class={`h-7 shrink-0 whitespace-nowrap rounded-md border px-2 text-[11px] font-medium transition-colors ${
+      class={`h-8 min-w-8 shrink-0 whitespace-nowrap rounded-md border px-2 text-[11px] font-medium transition-colors max-md:h-9 max-md:min-w-9 ${
         $autoAdvance
           ? 'border-primary/30 bg-primary/10 text-primary'
           : 'bg-background text-muted-foreground hover:text-foreground'
@@ -177,18 +177,20 @@
       onclick={() => loadPhotos()}
       variant="outline"
       size="sm"
-      class="h-7 shrink-0 gap-1.5 bg-background px-2 text-[11px] font-medium"
+      class="h-8 min-w-8 shrink-0 gap-1.5 bg-background px-2 text-[11px] font-medium max-md:h-9 max-md:min-w-9"
       title={t('toolbar.openFolderTitle')}
     >
       <FolderOpen size={14} />
-      <span class="whitespace-nowrap">{t('toolbar.openFolder')}</span>
+      <span class="hidden whitespace-nowrap sm:inline"
+        >{t('toolbar.openFolder')}</span
+      >
     </Button>
 
     <div class="relative shrink-0" bind:this={viewOptionsRef}>
       <Button
         variant={showViewOptions ? 'secondary' : 'outline'}
         size="icon"
-        class="h-7 w-7 shrink-0 bg-background px-0"
+        class="h-8 w-8 shrink-0 bg-background px-0 max-md:h-9 max-md:w-9"
         aria-label={t('toolbar.viewOptions')}
         aria-expanded={showViewOptions}
         aria-haspopup="true"
@@ -207,7 +209,7 @@
           {#if canStartSlideshow}
             <button
               type="button"
-              class="flex h-8 w-full items-center gap-2 rounded-md border px-2.5 text-xs font-medium transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--wb-accent)]"
+              class="flex h-8 w-full items-center gap-2 rounded-md border px-2.5 text-xs font-medium transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--wb-accent)] max-md:h-9"
               onclick={() => {
                 showViewOptions = false;
                 onStartSlideshow?.();
@@ -236,7 +238,7 @@
                 id="view-options-search"
                 type="search"
                 placeholder={t('toolbar.searchPlaceholder')}
-                class="h-8 w-full bg-background pl-9"
+                class="h-8 w-full bg-background pl-9 max-md:h-9"
                 value={$searchQuery}
                 oninput={handleSearchInput}
               />
@@ -254,7 +256,7 @@
                 }}
               >
                 <Select.Trigger
-                  class="h-8 flex-1 bg-background"
+                  class="h-8 flex-1 bg-background max-md:h-9"
                   aria-label={t('toolbar.sortBy')}
                 >
                   {selectedSortOption.label}
@@ -270,7 +272,7 @@
               <Button
                 variant="outline"
                 size="icon"
-                class="h-8 w-8 shrink-0 bg-background"
+                class="h-8 w-8 shrink-0 bg-background max-md:h-9 max-md:w-9"
                 onclick={toggleSortOrder}
                 aria-label={$sortOrder === 'asc'
                   ? t('toolbar.sortAscendingLabel')
@@ -291,13 +293,13 @@
           <div class="space-y-1.5">
             <Label class="text-xs font-medium">{t('toolbar.frame')}</Label>
             <div
-              class="flex h-8 items-center rounded-md border bg-muted/40 p-0.5"
+              class="flex items-center rounded-md border bg-muted/40"
               role="group"
               aria-label={t('toolbar.thumbnailFraming')}
             >
               <button
                 type="button"
-                class={`h-full flex-1 rounded px-2.5 text-xs font-medium transition-colors ${
+                class={`h-8 min-w-8 flex-1 rounded px-2.5 text-xs font-medium transition-colors max-md:h-9 max-md:min-w-9 ${
                   $gridFit === 'fill'
                     ? 'shadow-xs bg-background text-foreground'
                     : 'text-muted-foreground hover:text-foreground'
@@ -310,7 +312,7 @@
               </button>
               <button
                 type="button"
-                class={`h-full flex-1 rounded px-2.5 text-xs font-medium transition-colors ${
+                class={`h-8 min-w-8 flex-1 rounded px-2.5 text-xs font-medium transition-colors max-md:h-9 max-md:min-w-9 ${
                   $gridFit === 'fit'
                     ? 'shadow-xs bg-background text-foreground'
                     : 'text-muted-foreground hover:text-foreground'
@@ -329,14 +331,14 @@
               >{t('toolbar.ratingFilter')}</Label
             >
             <div
-              class="flex h-8 items-center rounded-md border bg-muted/40 p-0.5"
+              class="flex items-center rounded-md border bg-muted/40"
               role="group"
               aria-label={t('toolbar.ratingFilter')}
             >
               {#each ratingOptions as value (value)}
                 <button
                   type="button"
-                  class={`h-full flex-1 rounded px-2 text-xs font-medium transition-colors ${
+                  class={`h-8 min-w-8 flex-1 rounded px-2 text-xs font-medium transition-colors max-md:h-9 max-md:min-w-9 ${
                     $minRatingFilter === value
                       ? 'shadow-xs bg-background text-foreground'
                       : 'text-muted-foreground hover:text-foreground'
@@ -362,7 +364,7 @@
             >
               <button
                 type="button"
-                class={`h-8 rounded px-2 text-xs font-medium transition-colors ${
+                class={`h-8 min-w-8 rounded px-2 text-xs font-medium transition-colors max-md:h-9 max-md:min-w-9 ${
                   $labelFilter === 'all'
                     ? 'bg-primary/10 text-primary'
                     : 'text-muted-foreground hover:text-foreground'
@@ -375,7 +377,7 @@
               {#each labelOptions as option (option.value)}
                 <button
                   type="button"
-                  class={`flex h-8 w-8 items-center justify-center rounded-md border transition-colors ${
+                  class={`flex h-8 w-8 items-center justify-center rounded-md border transition-colors max-md:h-9 max-md:w-9 ${
                     $labelFilter === option.value
                       ? 'border-primary/30 bg-primary/10'
                       : 'bg-background hover:bg-muted/60'

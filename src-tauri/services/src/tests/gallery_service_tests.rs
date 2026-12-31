@@ -565,6 +565,8 @@ impl gallery_core::fs::FileSystem for ScanFs {
 
 struct TestProcessor {
     failing: Mutex<Vec<String>>,
+    missing_source: Mutex<Vec<String>>,
+    missing_io: Mutex<Vec<String>>,
     convert_calls: Mutex<usize>,
 }
 
@@ -572,12 +574,29 @@ impl TestProcessor {
     fn new(failing: &[&str]) -> Self {
         Self {
             failing: Mutex::new(failing.iter().map(|path| (*path).to_string()).collect()),
+            missing_source: Mutex::new(Vec::new()),
+            missing_io: Mutex::new(Vec::new()),
             convert_calls: Mutex::new(0),
         }
     }
 
     fn set_failing(&self, failing: &[&str]) {
         *self.failing.lock().unwrap() = failing.iter().map(|path| (*path).to_string()).collect();
+    }
+
+    /// Paths whose materialize must fail with a missing-source error
+    /// (drive disconnected / file gone), never a per-file corruption.
+    fn set_missing_source(&self, paths: &[&str]) {
+        *self.missing_source.lock().unwrap() =
+            paths.iter().map(|path| (*path).to_string()).collect();
+    }
+
+    /// Paths whose materialize fails with a raw `NotFound` I/O error.
+    /// `from_raw_os_error(2)` (ENOENT, `(os error 2)` on unix and Windows
+    /// alike) is exactly what infra surfaces when a file/dir disappears
+    /// underneath a running scan.
+    fn set_missing_io(&self, paths: &[&str]) {
+        *self.missing_io.lock().unwrap() = paths.iter().map(|path| (*path).to_string()).collect();
     }
 
     fn convert_count(&self) -> usize {
@@ -594,6 +613,27 @@ impl gallery_core::image::ImageProcessor for TestProcessor {
     ) -> gallery_core::models::Result<PhotoMetadata> {
         *self.convert_calls.lock().unwrap() += 1;
         let path_str = path.to_string_lossy().to_string();
+        if self
+            .missing_source
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|missing| missing == &path_str)
+        {
+            return Err(GalleryError::SourceUnavailable {
+                path: path_str,
+                reason: "device disconnected".to_string(),
+            });
+        }
+        if self
+            .missing_io
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|missing| missing == &path_str)
+        {
+            return Err(GalleryError::Io(std::io::Error::from_raw_os_error(2)));
+        }
         if self
             .failing
             .lock()
@@ -1162,4 +1202,262 @@ async fn folder_tree_attaches_cached_stats_and_relative_paths() {
             "/pics/leaf".to_string(),
         ]
     );
+}
+
+/// Seed a cached DB row, as a previous warm session would have stored it.
+fn cached_row(path: &str, modified: u64, size: u64, thumbnail_path: &str) -> PhotoMetadata {
+    PhotoMetadata {
+        metadata: FileMetadata {
+            name: Path::new(path)
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned(),
+            modified,
+            created: modified,
+            size,
+        },
+        thumbnail_path: thumbnail_path.to_string(),
+        path: path.to_string(),
+        sidecar_path: None,
+        sidecar_size: 0,
+        preview_path: None,
+        exif: None,
+        is_raw: false,
+        unreadable_reason: None,
+    }
+}
+
+fn row_for<'a>(rows: &'a [PhotoMetadata], path: &str) -> &'a PhotoMetadata {
+    rows.iter()
+        .find(|row| row.path == path)
+        .unwrap_or_else(|| panic!("missing persisted row for {path}"))
+}
+
+// Regression tests for the two materialize persistence rules:
+// (a) genuine per-file decode corruption on an existing readable file must
+//     persist `unreadable_reason` (and flush for small folders), and
+// (b) a `SourceUnavailable` / missing-source error during materialize must
+//     NEVER overwrite an existing photo row (scan_folder invariant: a
+//     disconnected source leaves photos, cull flags, and marks intact).
+
+#[tokio::test]
+async fn sync_materialize_persists_unreadable_reason_for_corrupt_existing_row() {
+    let fs = scan_fs(vec![file_entry("/pics/corrupt_01.jpg", 2, 20)], vec![]);
+    let repo = Arc::new(FakePhotoRepository {
+        photos: Mutex::new(vec![cached_row("/pics/corrupt_01.jpg", 2, 20, "thumb-old")]),
+    });
+    let processor = Arc::new(TestProcessor::new(&["/pics/corrupt_01.jpg"]));
+    let service = GalleryService::new(
+        repo.clone(),
+        Arc::new(FakeFolderStatsRepository::new()),
+        processor,
+        fs,
+        Arc::new(FakeBenchmarkLogger),
+        tokio::runtime::Handle::current(),
+        Arc::new(FakeEventHub),
+    );
+
+    let results = service
+        .scan_folder("/pics", "/thumbs", LoadingMode::Sync)
+        .await
+        .unwrap();
+    let photo = row_for(&results.photos, "/pics/corrupt_01.jpg");
+    let reason = photo
+        .unreadable_reason
+        .as_deref()
+        .expect("corrupt file shows as unreadable");
+    assert!(reason.contains("corrupt header"), "{reason}");
+
+    let persisted = repo.photos.lock().unwrap();
+    let row = row_for(&persisted, "/pics/corrupt_01.jpg");
+    assert_eq!(row.unreadable_reason.as_deref(), Some(reason));
+    assert!(row.thumbnail_path.is_empty());
+}
+
+#[tokio::test]
+async fn background_materialize_persists_unreadable_for_small_folder_flush() {
+    // Two files: below FLUSH_EVERY (64), so the only write happens in the
+    // final flush_chunk at the end of spawn_background_work. The corrupt
+    // row must be flushed there, not silently dropped.
+    let fs = scan_fs(
+        vec![
+            file_entry("/pics/corrupt_01.jpg", 2, 20),
+            file_entry("/pics/ok.jpg", 3, 30),
+        ],
+        vec![],
+    );
+    let repo = Arc::new(FakePhotoRepository {
+        photos: Mutex::new(vec![cached_row("/pics/corrupt_01.jpg", 2, 20, "thumb-old")]),
+    });
+    let events = Arc::new(RecordingEventHub {
+        photos: Mutex::new(vec![]),
+    });
+    let processor = Arc::new(TestProcessor::new(&["/pics/corrupt_01.jpg"]));
+    let service = GalleryService::new(
+        repo.clone(),
+        Arc::new(FakeFolderStatsRepository::new()),
+        processor,
+        fs,
+        Arc::new(FakeBenchmarkLogger),
+        tokio::runtime::Handle::current(),
+        events.clone(),
+    );
+
+    let results = service
+        .scan_folder("/pics", "/thumbs", LoadingMode::Lazy)
+        .await
+        .unwrap();
+    // Progressive loading: the scan itself reports no verdict yet.
+    assert!(results
+        .photos
+        .iter()
+        .all(|photo| photo.unreadable_reason.is_none()));
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    loop {
+        let done = {
+            let rows = repo.photos.lock().unwrap();
+            let corrupt_flushed = rows
+                .iter()
+                .any(|row| row.path == "/pics/corrupt_01.jpg" && row.unreadable_reason.is_some());
+            let good_flushed = rows
+                .iter()
+                .any(|row| row.path == "/pics/ok.jpg" && row.thumbnail_path == "thumb");
+            corrupt_flushed && good_flushed
+        };
+        if done {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "background work did not flush the small-folder chunk"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+
+    let rows = repo.photos.lock().unwrap();
+    let corrupt = row_for(&rows, "/pics/corrupt_01.jpg");
+    let reason = corrupt.unreadable_reason.as_deref().unwrap();
+    assert!(reason.contains("corrupt header"), "{reason}");
+    assert!(corrupt.thumbnail_path.is_empty());
+
+    let emitted = events.photos.lock().unwrap();
+    assert!(emitted.iter().any(|photo| {
+        photo.path == "/pics/corrupt_01.jpg" && photo.unreadable_reason.is_some()
+    }));
+}
+
+#[tokio::test]
+async fn sync_materialize_source_unavailable_keeps_cached_row_intact() {
+    let fs = scan_fs(vec![file_entry("/pics/keep.jpg", 100, 500)], vec![]);
+    let repo = Arc::new(FakePhotoRepository {
+        photos: Mutex::new(vec![cached_row("/pics/keep.jpg", 100, 500, "thumb-old")]),
+    });
+    let events = Arc::new(RecordingEventHub {
+        photos: Mutex::new(vec![]),
+    });
+    let processor = Arc::new(TestProcessor::new(&[]));
+    processor.set_missing_source(&["/pics/keep.jpg"]);
+    let service = GalleryService::new(
+        repo.clone(),
+        Arc::new(FakeFolderStatsRepository::new()),
+        processor.clone(),
+        fs,
+        Arc::new(FakeBenchmarkLogger),
+        tokio::runtime::Handle::current(),
+        events.clone(),
+    );
+
+    let results = service
+        .scan_folder("/pics", "/thumbs", LoadingMode::Sync)
+        .await
+        .unwrap();
+
+    // The disconnected file is skipped, not presented as a permanent verdict.
+    assert!(results
+        .photos
+        .iter()
+        .all(|photo| photo.path != "/pics/keep.jpg"));
+    assert_eq!(processor.convert_count(), 1);
+
+    let persisted = repo.photos.lock().unwrap();
+    assert_eq!(persisted.len(), 1);
+    let row = row_for(&persisted, "/pics/keep.jpg");
+    assert!(
+        row.unreadable_reason.is_none(),
+        "missing source must not rewrite the cached row: {:?}",
+        row.unreadable_reason
+    );
+    assert_eq!(row.thumbnail_path, "thumb-old");
+    drop(persisted);
+    assert!(events.photos.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn background_materialize_missing_source_io_keeps_cached_row_intact() {
+    // `NotFound` io errors are how infra reports a file whose drive or
+    // parent folder disappeared after listing; they must not corrupt rows.
+    let fs = scan_fs(
+        vec![
+            file_entry("/pics/good.jpg", 1, 10),
+            file_entry("/pics/keep.jpg", 100, 500),
+        ],
+        vec![],
+    );
+    let repo = Arc::new(FakePhotoRepository {
+        photos: Mutex::new(vec![cached_row("/pics/keep.jpg", 100, 500, "thumb-old")]),
+    });
+    let events = Arc::new(RecordingEventHub {
+        photos: Mutex::new(vec![]),
+    });
+    let processor = Arc::new(TestProcessor::new(&[]));
+    processor.set_missing_io(&["/pics/keep.jpg"]);
+    let service = GalleryService::new(
+        repo.clone(),
+        Arc::new(FakeFolderStatsRepository::new()),
+        processor.clone(),
+        fs,
+        Arc::new(FakeBenchmarkLogger),
+        tokio::runtime::Handle::current(),
+        events.clone(),
+    );
+
+    service
+        .scan_folder("/pics", "/thumbs", LoadingMode::Lazy)
+        .await
+        .unwrap();
+
+    // The healthy file flushes only after the materialize stream fully
+    // drained, so once it is visible the keep.jpg decision is final.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    loop {
+        let flushed = {
+            let rows = repo.photos.lock().unwrap();
+            rows.iter()
+                .any(|row| row.path == "/pics/good.jpg" && row.thumbnail_path == "thumb")
+        };
+        if flushed {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "background work did not flush the healthy file"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+
+    let rows = repo.photos.lock().unwrap();
+    let row = row_for(&rows, "/pics/keep.jpg");
+    assert!(
+        row.unreadable_reason.is_none(),
+        "missing source must not rewrite the cached row: {:?}",
+        row.unreadable_reason
+    );
+    assert_eq!(row.thumbnail_path, "thumb-old");
+
+    let emitted = events.photos.lock().unwrap();
+    assert!(emitted
+        .iter()
+        .all(|photo| { photo.path != "/pics/keep.jpg" || photo.unreadable_reason.is_none() }));
 }

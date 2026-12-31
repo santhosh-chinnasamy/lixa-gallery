@@ -87,19 +87,14 @@ impl RayonImageProcessor {
         let output_path = thumbnail_cache::thumbnail_disk_path(cache_dir, file_path, identity);
         let marker_path = thumbnail_cache::failure_marker_path(cache_dir, file_path, identity);
         if marker_path.is_file() {
-            // A previous pass proved this file cannot be decoded. The marker
-            // is identity-scoped, so an edit retries while repeat scans skip.
-            return Ok(PhotoMetadata {
-                metadata,
-                path: source_path,
-                thumbnail_path: marker_path.to_string_lossy().into_owned(),
-                sidecar_path: None,
-                sidecar_size: 0,
-                preview_path: None,
-                exif: Some(exif),
-                is_raw: false,
-                unreadable_reason: None,
-            });
+            // A previous pass proved this file cannot be decoded. Keep
+            // failing fast from the identity-scoped marker (no re-decode),
+            // and return a real decode error so callers record the file as
+            // unreadable instead of silently clearing the failure.
+            return Err(GalleryError::Image(format!(
+                "{} cannot be decoded (failure marker recorded)",
+                file_path.display()
+            )));
         }
         if output_path.is_file() {
             if thumbnail_cache::valid_cached_webp(&output_path, thumbnail_cache::MAX_THUMB_BYTES) {
@@ -122,15 +117,20 @@ impl RayonImageProcessor {
         // Decode off the async executor. The output path is already unique to
         // this source path and identity, so two folders cannot overwrite it.
         // Concurrency is bounded by the scheduler; no per-job thread priority.
-        // Deterministic decode failures record a marker and return an empty
-        // thumbnail (never the source path); transient errors propagate.
+        // Deterministic decode failures record a marker and return a decode
+        // error so callers persist `unreadable_reason`; a source that vanished
+        // mid-decode propagates its I/O error instead, so the caller can keep
+        // the cached row intact (missing source is not per-file corruption).
         let path = file_path.to_path_buf();
         let output_for_task = output_path.clone();
-        let output_path_result = run_decode(move || {
+        let thumbnail_path = run_decode(move || {
             let output_path = output_for_task;
             let thumbnail = match open_oriented_thumbnail(&path, THUMB_MAX_EDGE) {
                 Ok(img) => img,
                 Err(e) => {
+                    if let Err(io_err) = std::fs::metadata(&path) {
+                        return Err(GalleryError::Io(io_err));
+                    }
                     log::warn!("Failed to open image {}: {e}", path.display());
                     let marker = output_path.with_extension("no-preview");
                     if let Some(parent) = marker.parent() {
@@ -138,7 +138,10 @@ impl RayonImageProcessor {
                     }
                     let _ = std::fs::File::create(&marker);
                     let _ = std::fs::remove_file(&output_path);
-                    return Ok::<Option<PathBuf>, GalleryError>(None);
+                    return Err(GalleryError::Image(format!(
+                        "Could not decode {}: {e}",
+                        path.display()
+                    )));
                 }
             };
 
@@ -155,24 +158,14 @@ impl RayonImageProcessor {
                 );
             }
             let _ = std::fs::remove_file(output_path.with_extension("no-preview"));
-            Ok::<Option<PathBuf>, GalleryError>(Some(output_path))
+            Ok(output_path)
         })
         .await?;
-
-        let thumbnail_path = match output_path_result {
-            Some(path) => path.to_string_lossy().into_owned(),
-            // Deterministic decode failure recorded a marker: durable,
-            // non-retrying sentinel (never the source path).
-            None => output_path
-                .with_extension("no-preview")
-                .to_string_lossy()
-                .into_owned(),
-        };
 
         Ok(PhotoMetadata {
             metadata,
             path: source_path,
-            thumbnail_path,
+            thumbnail_path: thumbnail_path.to_string_lossy().into_owned(),
             sidecar_path: None,
             sidecar_size: 0,
             preview_path: None,
@@ -889,22 +882,32 @@ mod tests {
         let cache = root.path().join("cache");
         let cache_dir = cache.to_str().unwrap().to_string();
         let source = root.path().join("broken.jpg");
-        std::fs::write(&source, b"this is not an image at all").unwrap();
+        // Truncated JPEG bytes: valid SOI/APP0 start, garbage body. The
+        // decode must surface a real error (never an empty thumbnail), so
+        // callers can record `unreadable_reason` for this file.
+        std::fs::write(&source, b"\xff\xd8\xff\xe0corrupt-truncated-fixture").unwrap();
 
         let processor = RayonImageProcessor::new();
-        let first = processor.convert_image(&source, &cache_dir).await.unwrap();
+        let first = processor
+            .convert_image(&source, &cache_dir)
+            .await
+            .expect_err("a corrupt JPEG must return a decode error, not Ok");
         assert!(
-            first.thumbnail_path.ends_with(".no-preview"),
-            "corrupt file must record a marker, got {}",
-            first.thumbnail_path
+            matches!(first, GalleryError::Image(_)),
+            "expected a decode error, got {first:?}"
         );
-        assert!(Path::new(&first.thumbnail_path).is_file());
+        assert_eq!(count_markers(&cache), 1, "decode failure records a marker");
         assert_eq!(webp_files(&cache).len(), 0);
-        assert_eq!(count_markers(&cache), 1);
 
-        // Second pass hits the marker: same sentinel, no new decode, no dupes.
-        let second = processor.convert_image(&source, &cache_dir).await.unwrap();
-        assert_eq!(second.thumbnail_path, first.thumbnail_path);
+        // Second pass hits the marker: same failure, no new decode, no dupes.
+        let second = processor
+            .convert_image(&source, &cache_dir)
+            .await
+            .expect_err("the failure marker must keep failing fast");
+        assert!(
+            format!("{second}").contains("failure marker recorded"),
+            "{second}"
+        );
         assert_eq!(count_markers(&cache), 1);
         assert_eq!(webp_files(&cache).len(), 0);
     }
@@ -918,8 +921,14 @@ mod tests {
         std::fs::write(&source, b"garbage bytes, not an image").unwrap();
 
         let processor = RayonImageProcessor::new();
-        let failed = processor.convert_image(&source, &cache_dir).await.unwrap();
-        assert!(failed.thumbnail_path.ends_with(".no-preview"));
+        let failed = processor
+            .convert_image(&source, &cache_dir)
+            .await
+            .expect_err("garbage bytes must return a decode error");
+        assert!(
+            matches!(failed, GalleryError::Image(_)),
+            "expected a decode error, got {failed:?}"
+        );
         assert_eq!(count_markers(&cache), 1);
 
         // Replacing the file changes the identity (size), so the next pass
