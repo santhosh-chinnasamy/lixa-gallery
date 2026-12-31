@@ -43,6 +43,35 @@ pub trait FileSystem: Send + Sync {
     async fn remove_file(&self, path: &Path) -> Result<()>;
 }
 
+/// Retry an I/O operation once after a short async delay when the error is
+/// transient (`Interrupted`, `TimedOut`, `WouldBlock`, `ConnectionReset`,
+/// `EAGAIN`, `ESTALE`).
+///
+/// Healthy calls never sleep, and persistent errors (disconnects, permission
+/// denied, missing paths) return immediately after the first attempt.
+pub async fn retry_transient_io<T, F, Fut>(mut op: F) -> std::io::Result<T>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = std::io::Result<T>>,
+{
+    use std::time::Duration;
+
+    const MAX_ATTEMPTS: usize = 2;
+    const RETRY_DELAY: Duration = Duration::from_millis(50);
+
+    let mut attempt = 1;
+    loop {
+        match op().await {
+            Ok(value) => return Ok(value),
+            Err(err) if attempt < MAX_ATTEMPTS && crate::models::is_transient_io(&err) => {
+                attempt += 1;
+                tokio::time::sleep(RETRY_DELAY).await;
+            }
+            Err(err) => return Err(err),
+        }
+    }
+}
+
 /// Unix `EXDEV`. On Windows this number is a different error, so it is only
 /// treated as cross-device on Unix.
 pub const EXDEV: i32 = 18;
@@ -190,5 +219,49 @@ mod tests {
             collision_key(OsStr::new("IMG_0001.JPG")),
             collision_key(OsStr::new("IMG_0001 (1).JPG"))
         );
+    }
+
+    #[tokio::test]
+    async fn transient_retry_retries_once_then_succeeds() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let calls = AtomicUsize::new(0);
+        let result = retry_transient_io(|| {
+            let attempt = calls.fetch_add(1, Ordering::SeqCst);
+            async move {
+                if attempt == 0 {
+                    Err(std::io::Error::new(
+                        std::io::ErrorKind::Interrupted,
+                        "interrupted",
+                    ))
+                } else {
+                    Ok(7)
+                }
+            }
+        })
+        .await;
+
+        assert_eq!(result.unwrap(), 7);
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn transient_retry_does_not_retry_persistent_errors() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let calls = AtomicUsize::new(0);
+        let result: std::io::Result<()> = retry_transient_io(|| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            async {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "denied",
+                ))
+            }
+        })
+        .await;
+
+        assert!(result.is_err());
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 }

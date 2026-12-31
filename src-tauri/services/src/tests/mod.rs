@@ -11,4 +11,6 @@ mod favourite_service_tests;
 #[cfg(test)]
 mod gallery_service_tests;
 #[cfg(test)]
+mod source_unavailable_tests;
+#[cfg(test)]
 mod xmp_service_tests;
