@@ -15,8 +15,13 @@
   import Folder from '@lucide/svelte/icons/folder';
   import Check from '@lucide/svelte/icons/check';
   import Layers from '@lucide/svelte/icons/layers';
-  import type { FavouriteFolderGroup } from '../../types/photo';
-  import { t, tp } from '$lib/i18n';
+  import type {
+    ExportFileType,
+    ExportPreset,
+    FavouriteFolderGroup,
+  } from '../../types/photo';
+  import type { ExportRequestOptions } from '$lib/exportOptions';
+  import { t, tp, type MessageKey } from '$lib/i18n';
 
   let {
     open = $bindable(false),
@@ -31,11 +36,7 @@
     open: boolean;
     folderGroups?: FavouriteFolderGroup[];
     currentFolderPath?: string | null;
-    onExport: (
-      mode: 'copy' | 'move',
-      paths?: string[],
-      preserveFolderStructure?: boolean,
-    ) => void;
+    onExport: (options: ExportRequestOptions) => void;
     onCancel: () => void;
     onStop: () => void;
     isExporting?: boolean;
@@ -43,11 +44,36 @@
   } = $props();
 
   let exportScope = $state<'current' | 'all' | 'custom'>('all');
-  let preserveFolderStructure = $state(true);
+  let preset = $state<ExportPreset>('keep_folder_structure');
+  let fileType = $state<ExportFileType>('raw_and_jpeg');
+  let clearFlagAfterMove = $state(false);
+  let confirmingMove = $state(false);
   let selectedFolderPaths = $state<Set<string>>(new Set());
 
-  // Initialize or adjust scope when opening
+  const presetOptions: { value: ExportPreset; label: MessageKey }[] = [
+    {
+      value: 'keep_folder_structure',
+      label: 'export.presetKeepFolderStructure',
+    },
+    { value: 'flat_folder', label: 'export.presetFlatFolder' },
+    { value: 'subfolder_by_status', label: 'export.presetSubfolderByStatus' },
+  ];
+
+  const fileTypeOptions: { value: ExportFileType; label: MessageKey }[] = [
+    { value: 'raw_and_jpeg', label: 'export.fileTypeRawAndJpeg' },
+    { value: 'jpeg_only', label: 'export.fileTypeJpegOnly' },
+    { value: 'raw_only', label: 'export.fileTypeRawOnly' },
+    { value: 'heic_only', label: 'export.fileTypeHeicOnly' },
+  ];
+
+  // Initialize or adjust scope when opening; reset the move
+  // confirmation whenever the modal opens or closes.
+  let previousOpen = open;
   $effect(() => {
+    if (open !== previousOpen) {
+      previousOpen = open;
+      confirmingMove = false;
+    }
     if (open) {
       if (
         currentFolderPath &&
@@ -93,8 +119,24 @@
     selectedFolderPaths = next;
   }
 
-  function handleModeClick(mode: 'copy' | 'move') {
-    onExport(mode, selectedPhotos, preserveFolderStructure);
+  function handleCopyClick() {
+    onExport({
+      mode: 'copy',
+      paths: selectedPhotos,
+      preset,
+      fileType,
+      clearFlagAfterMove,
+    });
+  }
+
+  function handleConfirmMove() {
+    onExport({
+      mode: 'move',
+      paths: selectedPhotos,
+      preset,
+      fileType,
+      clearFlagAfterMove,
+    });
   }
 </script>
 
@@ -212,7 +254,7 @@
               {@const isSelected = selectedFolderPaths.has(group.folder_path)}
               <button
                 type="button"
-                class="flex w-full items-center justify-between rounded px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-muted"
+                class="flex min-h-9 w-full items-center justify-between rounded px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-muted"
                 aria-pressed={isSelected}
                 onclick={() => toggleFolder(group.folder_path)}
               >
@@ -243,20 +285,80 @@
         {/if}
 
         <!-- Output Settings -->
-        <div class="rounded-lg border bg-muted/30 p-3">
-          <div class="flex items-center justify-between gap-3">
+        <div class="space-y-3 rounded-lg border border-border bg-muted/30 p-3">
+          <div class="space-y-1.5">
+            <Label
+              class="text-xs font-semibold uppercase tracking-wider text-muted-foreground"
+            >
+              {t('export.preset')}
+            </Label>
+            <div
+              class="grid grid-cols-3 gap-2"
+              role="radiogroup"
+              aria-label={t('export.preset')}
+            >
+              {#each presetOptions as option (option.value)}
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={preset === option.value}
+                  class={`flex min-h-9 items-center justify-center rounded-lg border px-2 py-2 text-center text-xs leading-tight transition-all ${
+                    preset === option.value
+                      ? 'border-primary bg-primary/10 font-medium text-primary ring-1 ring-primary'
+                      : 'border-border bg-card text-muted-foreground hover:bg-accent'
+                  }`}
+                  onclick={() => (preset = option.value)}
+                >
+                  {t(option.label)}
+                </button>
+              {/each}
+            </div>
+          </div>
+
+          <div class="space-y-1.5">
+            <Label
+              class="text-xs font-semibold uppercase tracking-wider text-muted-foreground"
+            >
+              {t('export.fileType')}
+            </Label>
+            <div
+              class="grid grid-cols-2 gap-2 sm:grid-cols-4"
+              role="radiogroup"
+              aria-label={t('export.fileType')}
+            >
+              {#each fileTypeOptions as option (option.value)}
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={fileType === option.value}
+                  class={`flex min-h-9 items-center justify-center rounded-lg border px-2 py-2 text-center text-xs leading-tight transition-all ${
+                    fileType === option.value
+                      ? 'border-primary bg-primary/10 font-medium text-primary ring-1 ring-primary'
+                      : 'border-border bg-card text-muted-foreground hover:bg-accent'
+                  }`}
+                  onclick={() => (fileType = option.value)}
+                >
+                  {t(option.label)}
+                </button>
+              {/each}
+            </div>
+          </div>
+
+          <div
+            class="flex items-center justify-between gap-3 border-t border-border pt-3"
+          >
             <div class="space-y-0.5">
               <Label class="text-xs font-medium text-foreground">
-                {t('export.preserveFolderStructure')}
+                {t('export.clearFlagAfterMove')}
               </Label>
               <p class="text-[11px] text-muted-foreground">
-                {t('export.preserveFolderStructureHelp')}
+                {t('export.clearFlagAfterMoveHelp')}
               </p>
             </div>
             <Switch
-              checked={preserveFolderStructure}
-              aria-label={t('export.preserveFolderStructure')}
-              onCheckedChange={(v) => (preserveFolderStructure = v)}
+              checked={clearFlagAfterMove}
+              aria-label={t('export.clearFlagAfterMove')}
+              onCheckedChange={(v) => (clearFlagAfterMove = v)}
             />
           </div>
         </div>
@@ -275,37 +377,70 @@
           )}:
         </div>
 
-        <div class="grid gap-2.5">
-          <Button
-            variant="outline"
-            class="h-auto w-full flex-col items-start gap-1 p-3 text-left hover:bg-muted/50"
-            disabled={selectedPhotos.length === 0}
-            onclick={() => handleModeClick('copy')}
+        {#if confirmingMove}
+          <div
+            class="space-y-3 rounded-lg border border-border bg-destructive/5 p-3"
+            role="alertdialog"
+            aria-label={t('export.moveConfirmTitle')}
           >
-            <div class="flex items-center gap-2 font-semibold">
-              <Copy class="h-4 w-4 text-primary" />
-              {t('export.copyToFolder')}
+            <div class="space-y-1">
+              <p class="text-xs font-semibold text-foreground">
+                {t('export.moveConfirmTitle')}
+              </p>
+              <p class="text-xs leading-relaxed text-muted-foreground">
+                {t('export.moveConfirmBody')}
+              </p>
             </div>
-            <p class="text-xs font-normal text-muted-foreground">
-              {t('export.copyToFolderHelp')}
-            </p>
-          </Button>
+            <div class="flex flex-wrap justify-end gap-2">
+              <Button
+                variant="outline"
+                class="min-h-9"
+                onclick={() => (confirmingMove = false)}
+              >
+                {t('export.cancel')}
+              </Button>
+              <Button
+                variant="destructive"
+                class="min-h-9"
+                disabled={selectedPhotos.length === 0}
+                onclick={handleConfirmMove}
+              >
+                {t('export.moveConfirmAction')}
+              </Button>
+            </div>
+          </div>
+        {:else}
+          <div class="grid gap-2.5">
+            <Button
+              class="h-auto w-full flex-col items-start gap-1 p-3 text-left"
+              disabled={selectedPhotos.length === 0}
+              onclick={handleCopyClick}
+            >
+              <div class="flex items-center gap-2 font-semibold">
+                <Copy class="h-4 w-4 text-primary-foreground" />
+                {t('export.copyToFolder')}
+              </div>
+              <p class="text-xs font-normal text-primary-foreground/80">
+                {t('export.copyToFolderHelp')}
+              </p>
+            </Button>
 
-          <Button
-            variant="outline"
-            class="h-auto w-full flex-col items-start gap-1 p-3 text-left transition-colors hover:border-destructive/30 hover:bg-destructive/5 hover:text-destructive"
-            disabled={selectedPhotos.length === 0}
-            onclick={() => handleModeClick('move')}
-          >
-            <div class="flex items-center gap-2 font-semibold">
-              <FolderOutput class="h-4 w-4 text-destructive" />
-              {t('export.moveToFolder')}
-            </div>
-            <p class="text-xs font-normal text-muted-foreground">
-              {t('export.moveToFolderHelp')}
-            </p>
-          </Button>
-        </div>
+            <Button
+              variant="outline"
+              class="h-auto w-full flex-col items-start gap-1 p-3 text-left hover:bg-muted/50"
+              disabled={selectedPhotos.length === 0}
+              onclick={() => (confirmingMove = true)}
+            >
+              <div class="flex items-center gap-2 font-semibold">
+                <FolderOutput class="h-4 w-4 text-muted-foreground" />
+                {t('export.moveToFolder')}
+              </div>
+              <p class="text-xs font-normal text-muted-foreground">
+                {t('export.moveToFolderHelp')}
+              </p>
+            </Button>
+          </div>
+        {/if}
       </div>
     {/if}
 
