@@ -12,7 +12,7 @@
 
 {#if $toasts.length > 0}
   <div
-    class="pointer-events-none fixed bottom-4 right-4 z-50 flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2"
+    class="pointer-events-none fixed bottom-8 right-4 z-50 flex w-[min(24rem,calc(100vw-2rem))] max-w-[calc(100vw-2rem)] flex-col gap-2"
     role="region"
     aria-label="Notifications"
   >

@@ -12,6 +12,11 @@ import {
   loadingMode,
   restoreSessionForFolder,
 } from '../../stores/galleryStore';
+import {
+  clearSourceUnavailable,
+  parseSourceUnavailableError,
+  setSourceUnavailable,
+} from '../../stores/sourceStatusStore';
 import { toasts } from '../../stores/toastStore';
 import { get } from 'svelte/store';
 import type {
@@ -47,10 +52,14 @@ function normalizeScanResult(raw: unknown): FolderScanResult {
   throw new Error('scan_folder returned an unexpected payload');
 }
 
-export async function loadPath(folderPath: string, isRoot = true) {
+export async function loadPath(
+  folderPath: string,
+  isRoot = true,
+  force = false,
+) {
   // Re-clicking the open folder rescans and remounts cards; ImageCards then
   // flash Loading even though WebPs are already on disk. No-op when unchanged.
-  if (folderPath === get(currentFolder)) {
+  if (!force && folderPath === get(currentFolder)) {
     return;
   }
 
@@ -62,6 +71,7 @@ export async function loadPath(folderPath: string, isRoot = true) {
       mode: mode,
     });
     const result = normalizeScanResult(raw);
+    clearSourceUnavailable();
     folderGeneration.set(result.generation);
     photos.set(result.photos);
     currentFolder.set(folderPath);
@@ -79,12 +89,17 @@ export async function loadPath(folderPath: string, isRoot = true) {
   } catch (error) {
     const message = folderOpenError(folderPath, error);
     reportError(message);
-    toasts.show(message, {
-      label: 'Retry',
-      run: () => {
-        void loadPath(folderPath, isRoot);
-      },
-    });
+    const unavailable = parseSourceUnavailableError(error);
+    if (unavailable) {
+      setSourceUnavailable(unavailable);
+    } else {
+      toasts.show(message, {
+        label: 'Retry',
+        run: () => {
+          void loadPath(folderPath, isRoot);
+        },
+      });
+    }
   } finally {
     isLoading.set(false);
   }
