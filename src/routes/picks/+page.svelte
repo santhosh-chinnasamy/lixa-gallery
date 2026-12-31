@@ -7,6 +7,7 @@
   import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
   import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
   import DownloadIcon from '@lucide/svelte/icons/download';
+  import FolderOutputIcon from '@lucide/svelte/icons/folder-output';
   import Play from '@lucide/svelte/icons/play';
   import MoreHorizontal from '@lucide/svelte/icons/more-horizontal';
   import { invoke } from '@tauri-apps/api/core';
@@ -20,11 +21,13 @@
   import {
     describeExportError,
     exportFavorites,
+    loadPath,
   } from '../../components/common/ImageOperations';
   import KeyboardShortcuts from '../../components/common/KeyboardShortcuts.svelte';
   import ConfirmationModal from '../../components/modals/ConfirmationModal.svelte';
   import ExportModal from '../../components/modals/ExportModal.svelte';
   import ExportResultModal from '../../components/modals/ExportResultModal.svelte';
+  import MoveRejectsModal from '../../components/modals/MoveRejectsModal.svelte';
   import {
     favorites,
     currentFolder,
@@ -89,6 +92,7 @@
   let showClearAllConfirmation = $state(false);
   let showClearFolderConfirmation = $state(false);
   let showExportModal = $state(false);
+  let showMoveRejectsModal = $state(false);
   let isSlideshowOpen = $state(false);
   let showPicksMenu = $state(false);
   let picksMenuRoot = $state<HTMLElement | null>(null);
@@ -252,6 +256,7 @@
     if (get(shortcutHelpOpen)) return;
     if (selectedModalImage || isSlideshowOpen) return;
     if (showExportModal) return;
+    if (showMoveRejectsModal) return;
     if (showClearAllConfirmation || showClearFolderConfirmation) return;
     // Current Folder is rendered by the embedded Gallery, which owns
     // its keyboard handling.
@@ -336,6 +341,15 @@
   function handleQuickExportFolder(folderPath: string) {
     exportTargetFolder = folderPath;
     showExportModal = true;
+  }
+
+  // Rejected files moved on disk: reload picks/cull flags (the backend
+  // relocates them) and rescan the open folder so returning to the library
+  // grid shows the moved state.
+  async function handleMoveRejectsCompleted() {
+    await refreshFavourites();
+    const folder = get(currentFolder);
+    if (folder) await loadPath(folder, true, true);
   }
 
   // Load once on enter. An $effect here can re-fire if refresh touches tracked state.
@@ -658,6 +672,18 @@
           </div>
         {/if}
 
+        {#if $currentFolder}
+          <Button
+            variant="outline"
+            size="sm"
+            onclick={() => (showMoveRejectsModal = true)}
+            class="h-7 gap-1.5 text-xs font-medium"
+          >
+            <FolderOutputIcon size={14} />
+            <span>{t('rejects.title')}</span>
+          </Button>
+        {/if}
+
         <Button
           variant="default"
           size="sm"
@@ -846,6 +872,13 @@
   }}
   {isExporting}
   {exportStatus}
+/>
+
+<MoveRejectsModal
+  bind:open={showMoveRejectsModal}
+  folderRoot={$currentFolder ?? ''}
+  onCompleted={handleMoveRejectsCompleted}
+  onClose={() => (showMoveRejectsModal = false)}
 />
 
 <ExportResultModal
