@@ -37,6 +37,7 @@
     refreshFavourites,
   } from '../../stores/galleryStore';
   import type { ExportReport, PhotoMetadata } from '../../types/photo';
+  import type { ExportRequestOptions } from '$lib/exportOptions';
   import {
     isTextEntry,
     setShortcutLayer,
@@ -56,6 +57,8 @@
   let exportResultReport = $state<ExportReport | null>(null);
   let exportResultDestination = $state('');
   let exportResultMode = $state<'copy' | 'move'>('copy');
+  let exportResultFreeSpaceBytes = $state<number | null>(null);
+  let exportResultFreeSpaceLabel = $state('');
 
   function stopExportListener() {
     const stop = unlistenExport;
@@ -408,12 +411,18 @@
     showClearAllConfirmation = false;
   }
 
-  async function handleExport(
-    mode: 'copy' | 'move',
-    paths?: string[],
-    preserveFolderStructure = true,
-  ) {
+  async function handleExport({
+    mode,
+    paths,
+    preset,
+    fileType,
+    clearFlagAfterMove,
+  }: ExportRequestOptions) {
+    // Captured before the finally block clears the quick-export target.
+    const targetFolder = exportTargetFolder;
     stopRequested = false;
+    exportResultFreeSpaceBytes = null;
+    exportResultFreeSpaceLabel = '';
     try {
       isExporting = true;
       exportStatus = t('picks.preparingExport');
@@ -429,10 +438,27 @@
         });
       });
 
+      // keep_folder_structure preserves paths relative to root_path when
+      // one is given, so only pass a root the selected paths live under:
+      // the quick-export target folder, otherwise $currentFolder when
+      // every selected path is inside it (or the current-folder scope).
+      let rootPath: string | null = null;
+      if (targetFolder) {
+        rootPath = targetFolder;
+      } else if (
+        $currentFolder &&
+        paths.length > 0 &&
+        paths.every((path) => isPathInsideFolder(path, $currentFolder!))
+      ) {
+        rootPath = $currentFolder;
+      } else if ($currentFolder && $favouriteScope === 'current') {
+        rootPath = $currentFolder;
+      }
+
       const exported = await exportFavorites(
         mode,
         paths,
-        preserveFolderStructure,
+        { preset, fileType, clearFlagAfterMove, rootPath },
         () => stopRequested,
       );
 
@@ -442,6 +468,8 @@
         exportResultMode = mode;
         exportResultDestination = exported.destination;
         exportResultReport = exported.report;
+        exportResultFreeSpaceBytes = exported.freeSpaceBytes ?? null;
+        exportResultFreeSpaceLabel = exported.freeSpaceLabel ?? '';
         showExportResult = true;
       }
     } catch (error) {
@@ -450,6 +478,8 @@
       const detail = describeExportError(error);
       exportResultMode = mode;
       exportResultDestination = '';
+      exportResultFreeSpaceBytes = null;
+      exportResultFreeSpaceLabel = '';
       exportResultReport = {
         copied: 0,
         renamed: 0,
@@ -823,6 +853,8 @@
   report={exportResultReport}
   destination={exportResultDestination}
   mode={exportResultMode}
+  freeSpaceBytes={exportResultFreeSpaceBytes}
+  freeSpaceLabel={exportResultFreeSpaceLabel}
   onClose={() => {
     showExportResult = false;
   }}

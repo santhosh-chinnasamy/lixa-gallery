@@ -585,6 +585,8 @@ async function favourites(session) {
     if (still.length) await still[0].click();
     await sleep(400);
     await clickText(session.driver, 'Move to Folder');
+    await sleep(400);
+    await clickText(session.driver, 'Confirm move');
     await sleep(700);
     await chooseExportDir(moveDir);
     await sleep(600);

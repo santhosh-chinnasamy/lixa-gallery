@@ -20,6 +20,13 @@ import type {
   FolderScanResult,
   PhotoMetadata,
 } from '../../types/photo';
+import {
+  formatDecimalGb,
+  resolveExportOptions,
+  type DiskSpaceInfo,
+  type ExportFavoritesOptions,
+  type ExportFavoritesResult,
+} from '$lib/exportOptions';
 
 function normalizeScanResult(raw: unknown): FolderScanResult {
   if (Array.isArray(raw)) {
@@ -110,9 +117,9 @@ export async function loadPhotos() {
 export async function exportFavorites(
   mode: 'copy' | 'move' = 'copy',
   paths?: string[],
-  preserveFolderStructure = false,
+  options: boolean | ExportFavoritesOptions = {},
   isCancelled: () => boolean = () => false,
-): Promise<{ destination: string; report: ExportReport } | undefined> {
+): Promise<ExportFavoritesResult | undefined> {
   try {
     if (isCancelled()) return;
 
@@ -122,14 +129,43 @@ export async function exportFavorites(
     });
     if (!destination || isCancelled()) return;
 
+    const resolved = resolveExportOptions(options);
+
     const report = await invoke<ExportReport>('export_favourites', {
       destination,
       mode,
       paths: paths && paths.length > 0 ? paths : null,
-      preserveFolderStructure,
+      preserveFolderStructure: resolved.preset === 'keep_folder_structure',
+      rootPath: resolved.rootPath,
+      preset: resolved.preset,
+      fileType: resolved.fileType,
+      clearFlagAfterMove: resolved.clearFlagAfterMove,
     });
 
-    return { destination, report };
+    // Best effort only: remaining space never blocks or fails the export.
+    let freeSpaceBytes: number | undefined;
+    let freeSpaceLabel: string | undefined;
+    try {
+      const info = await invoke<DiskSpaceInfo>('get_disk_free_space', {
+        path: destination,
+      });
+      if (
+        info &&
+        Number.isFinite(info.available_bytes) &&
+        info.available_bytes >= 0
+      ) {
+        freeSpaceBytes = info.available_bytes;
+        freeSpaceLabel =
+          typeof info.available_gb_label === 'string' &&
+          info.available_gb_label.trim()
+            ? info.available_gb_label
+            : formatDecimalGb(info.available_bytes);
+      }
+    } catch {
+      // Ignore: the result modal simply omits the free-space line.
+    }
+
+    return { destination, report, freeSpaceBytes, freeSpaceLabel };
   } catch (error) {
     reportError(`Couldn't export picks. ${errorText(error)}`);
     throw error;

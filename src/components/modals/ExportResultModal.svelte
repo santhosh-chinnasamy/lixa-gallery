@@ -13,19 +13,29 @@
   import CircleCheck from '@lucide/svelte/icons/circle-check';
   import FolderOpen from '@lucide/svelte/icons/folder-open';
   import type { ExportReport } from '../../types/photo';
-  import { t } from '$lib/i18n';
+  import {
+    byFolderEntries,
+    fileKindBreakdown,
+    formatDecimalGb,
+    type ExportFileKind,
+  } from '$lib/exportOptions';
+  import { t, type MessageKey } from '$lib/i18n';
 
   let {
     open = $bindable(false),
     report = null,
     destination = '',
     mode = 'copy',
+    freeSpaceBytes = null,
+    freeSpaceLabel: freeSpaceLabelProp = '',
     onClose,
   }: {
     open: boolean;
     report?: ExportReport | null;
     destination?: string;
     mode?: 'copy' | 'move';
+    freeSpaceBytes?: number | null;
+    freeSpaceLabel?: string;
     onClose: () => void;
   } = $props();
 
@@ -37,6 +47,27 @@
   );
   const hasFailures = $derived((report?.failed ?? 0) > 0);
   const cancelled = $derived(report?.cancelled ?? false);
+  const kindBreakdown = $derived(fileKindBreakdown(report));
+  const folderBreakdown = $derived(byFolderEntries(report));
+
+  const freeSpaceDisplay = $derived.by(() => {
+    if (freeSpaceLabelProp?.trim()) return freeSpaceLabelProp.trim();
+    if (
+      typeof freeSpaceBytes === 'number' &&
+      Number.isFinite(freeSpaceBytes) &&
+      freeSpaceBytes >= 0
+    ) {
+      return formatDecimalGb(freeSpaceBytes);
+    }
+    return '';
+  });
+
+  const kindLabels: Record<ExportFileKind, MessageKey> = {
+    raw: 'exportResult.kindRaw',
+    jpeg: 'exportResult.kindJpeg',
+    heic: 'exportResult.kindHeic',
+    other: 'exportResult.kindOther',
+  };
 
   const summaryStrip = $derived.by(() => {
     if (!report) return '';
@@ -164,6 +195,57 @@
           </div>
         </dl>
 
+        {#if kindBreakdown.length > 0}
+          <div
+            class="flex flex-wrap gap-1.5"
+            aria-label={t('exportResult.fileKinds')}
+          >
+            {#each kindBreakdown as entry (entry.kind)}
+              <span
+                class="rounded-full border border-border bg-muted/40 px-2 py-0.5 text-[11px] tabular-nums text-muted-foreground"
+              >
+                <span class="font-medium text-foreground"
+                  >{t(kindLabels[entry.kind])}</span
+                >
+                {entry.count}
+              </span>
+            {/each}
+          </div>
+        {/if}
+
+        {#if folderBreakdown.length > 0}
+          <div class="space-y-1">
+            <div
+              class="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground"
+            >
+              {t('exportResult.byFolder')}
+            </div>
+            <ul
+              class="max-h-40 divide-y divide-border overflow-y-auto rounded-md border border-border"
+            >
+              {#each folderBreakdown as entry (entry.folder)}
+                {@const folderText =
+                  entry.folder === '.'
+                    ? t('exportResult.destinationRoot')
+                    : entry.folder}
+                <li
+                  class="flex items-baseline justify-between gap-3 px-2.5 py-1.5 text-xs"
+                >
+                  <span
+                    class="truncate font-medium text-foreground"
+                    title={folderText}
+                  >
+                    {folderText}
+                  </span>
+                  <span class="shrink-0 tabular-nums text-muted-foreground">
+                    {entry.count}
+                  </span>
+                </li>
+              {/each}
+            </ul>
+          </div>
+        {/if}
+
         {#if destination}
           <div class="space-y-1">
             <div
@@ -178,6 +260,17 @@
               {destination}
             </p>
           </div>
+        {/if}
+
+        {#if freeSpaceDisplay}
+          <p
+            class="text-[11px] tabular-nums text-muted-foreground"
+            role="status"
+          >
+            {t('exportResult.freeSpaceRemaining', {
+              label: freeSpaceDisplay,
+            })}
+          </p>
         {/if}
 
         {#if report.failures.length > 0}
