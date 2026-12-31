@@ -4,7 +4,7 @@ use gallery_core::models::{
     ColorLabel, CullFlag, ExportFileType, ExportOptions, ExportPreset, ExportReport, Favourite,
     FavouriteFolderGroup, FolderNode, FolderScanResult, FolderStats, LoadingMode,
     MoveRejectsEstimate, MoveRejectsReport, PhotoCullState, PhotoHash, PhotoMarks, PhotoMetadata,
-    RejectDestination, Workspace,
+    RecentFolderSummary, RejectDestination, Workspace,
 };
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -316,6 +316,65 @@ pub async fn refresh_folder_stats(
         .refresh_folder_stats(&root_path, &folder_path)
         .await
         .map_err(|e| e.to_string())
+}
+
+/// Cached stats + cheap existence/free-space checks for the Home recent cards.
+/// Existing folders get best-effort disk space from `statvfs`; offline paths
+/// keep `free_space_*` as `None`.
+#[tauri::command]
+pub async fn get_recent_folder_summaries(
+    state: State<'_, AppState>,
+    paths: Vec<String>,
+) -> Result<Vec<RecentFolderSummary>, String> {
+    let mut summaries = state
+        .gallery
+        .get_recent_folder_summaries(paths)
+        .await
+        .map_err(|e| e.to_string())?;
+    populate_recent_free_space(&mut summaries).await;
+    Ok(summaries)
+}
+
+async fn populate_recent_free_space(summaries: &mut [RecentFolderSummary]) {
+    let targets: Vec<(usize, String)> = summaries
+        .iter()
+        .enumerate()
+        .filter(|(_, summary)| summary.exists)
+        .map(|(index, summary)| (index, summary.path.clone()))
+        .collect();
+    if targets.is_empty() {
+        return;
+    }
+
+    let disk_results = tokio::task::spawn_blocking(move || {
+        use gallery_core::disk_space::DiskSpaceProvider;
+        let provider = infra::disk_space::Fs2DiskSpaceProvider;
+        targets
+            .into_iter()
+            .map(|(index, path)| {
+                let info = provider
+                    .free_space(std::path::Path::new(&path))
+                    .ok()
+                    .map(|info| (info.available_bytes, info.available_gb_label));
+                (index, info)
+            })
+            .collect::<Vec<_>>()
+    })
+    .await;
+
+    match disk_results {
+        Ok(results) => {
+            for (index, info) in results {
+                let Some((bytes, label)) = info else { continue };
+                let Some(summary) = summaries.get_mut(index) else {
+                    continue;
+                };
+                summary.free_space_bytes = Some(bytes);
+                summary.free_space_label = Some(label);
+            }
+        }
+        Err(err) => log::warn!("Could not check recent folder free space: {err}"),
+    }
 }
 
 #[tauri::command]

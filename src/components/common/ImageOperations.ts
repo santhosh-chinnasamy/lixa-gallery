@@ -16,6 +16,7 @@ import {
   clearSourceUnavailable,
   parseSourceUnavailableError,
   setSourceUnavailable,
+  sourceStatus,
 } from '../../stores/sourceStatusStore';
 import { toasts } from '../../stores/toastStore';
 import { get } from 'svelte/store';
@@ -58,8 +59,9 @@ export async function loadPath(
   force = false,
 ) {
   // Re-clicking the open folder rescans and remounts cards; ImageCards then
-  // flash Loading even though WebPs are already on disk. No-op when unchanged.
-  if (!force && folderPath === get(currentFolder)) {
+  // flash Loading even though WebPs are already on disk. No-op when unchanged,
+  // unless the source is offline so a re-click / Home click re-probes it.
+  if (!force && folderPath === get(currentFolder) && !get(sourceStatus)) {
     return;
   }
 

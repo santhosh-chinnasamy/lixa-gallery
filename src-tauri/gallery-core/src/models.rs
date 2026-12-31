@@ -327,6 +327,24 @@ pub struct FolderStats {
     pub updated_at: i64,
 }
 
+/// Cached shoot summary for a recent folder shown on Home.
+///
+/// Combines a cheap existence check with cached `folder_stats` rows; callers
+/// may populate free-space fields from the filesystem when the folder exists.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RecentFolderSummary {
+    pub path: String,
+    pub exists: bool,
+    pub has_stats: bool,
+    pub frame_count: u64,
+    pub file_count: u64,
+    pub total_bytes: u64,
+    pub pair_count: u64,
+    pub heic_count: u64,
+    pub free_space_bytes: Option<u64>,
+    pub free_space_label: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FolderNode {
     pub name: String,

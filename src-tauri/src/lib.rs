@@ -271,6 +271,7 @@ pub fn run() {
             commands::get_workspaces,
             commands::get_folder_tree,
             commands::refresh_folder_stats,
+            commands::get_recent_folder_summaries,
             commands::open_logs_dir,
             commands::get_log_dir,
             commands::build_diagnostic_report,
