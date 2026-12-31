@@ -190,7 +190,7 @@ let
   '';
 
   commitlintPush = pkgs.writeShellScript "commitlint-push" ''
-    if git rev-parse --verify origin/main >/dev/null 2>&1; then
+    if git rev-parse --verify origin/main >/dev/null 2>&1 && git merge-base origin/main HEAD >/dev/null 2>&1; then
       ${commitlintLookup}
       "$bin" --from origin/main
     fi

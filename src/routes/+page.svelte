@@ -3,11 +3,16 @@
   import LandingPage from '../components/LandingPage.svelte';
   import Gallery from '../components/Gallery.svelte';
   import SessionStatusBar from '../components/SessionStatusBar.svelte';
-  import { loadPhotos } from '../components/common/ImageOperations';
+  import { loadPath, loadPhotos } from '../components/common/ImageOperations';
+  import SourceUnavailableBanner from '../components/SourceUnavailableBanner.svelte';
   import KeyboardShortcuts from '../components/common/KeyboardShortcuts.svelte';
   import FolderExplorer from '../components/FolderExplorer.svelte';
   import Breadcrumbs from '../components/Breadcrumbs.svelte';
   import { isLoading, photos, currentFolder } from '../stores/galleryStore';
+  import {
+    clearSourceUnavailable,
+    sourceStatus,
+  } from '../stores/sourceStatusStore';
   import { t } from '$lib/i18n';
 
   const keyboardActions = {
@@ -32,6 +37,14 @@
   <div class="flex h-full overflow-hidden bg-background">
     <!-- Main Content Area -->
     <div class="relative flex h-full flex-grow flex-col overflow-hidden">
+      {#if $sourceStatus}
+        <SourceUnavailableBanner
+          onRetry={() => {
+            if ($sourceStatus) void loadPath($sourceStatus.path, true, true);
+          }}
+          onDismiss={clearSourceUnavailable}
+        />
+      {/if}
       <main class="relative flex-grow overflow-y-auto bg-muted/20 p-0">
         {#if $isLoading}
           <div
