@@ -8,15 +8,9 @@
     openLogsFolder,
     getLogDirectory,
     getDiagnosticReport,
-    info,
     reportError,
   } from '$lib/logger';
-  import {
-    autoAdvance,
-    currentFolder,
-    loadingMode,
-    type LoadingMode,
-  } from '../../stores/galleryStore';
+  import { autoAdvance, currentFolder } from '../../stores/galleryStore';
   import { photoMarks } from '../../stores/photoMarksStore';
   import {
     formatXmpExportSummary,
@@ -32,13 +26,18 @@
     themePreference,
     type ThemePreference,
   } from '../../stores/themeStore';
+  import {
+    preferences,
+    type LoupeSurround,
+  } from '../../stores/preferencesStore';
+  import type { ExportFileType, ExportPreset } from '../../types/photo';
   import ShortcutSection from '../../components/ShortcutSection.svelte';
   import FolderOpenIcon from '@lucide/svelte/icons/folder-open';
   import CopyIcon from '@lucide/svelte/icons/copy';
   import CheckIcon from '@lucide/svelte/icons/check';
   import FileTextIcon from '@lucide/svelte/icons/file-text';
   import InfoIcon from '@lucide/svelte/icons/info';
-  import ZapIcon from '@lucide/svelte/icons/zap';
+  import DownloadIcon from '@lucide/svelte/icons/download';
   import ShieldCheckIcon from '@lucide/svelte/icons/shield-check';
   import SlidersHorizontalIcon from '@lucide/svelte/icons/sliders-horizontal';
   import KeyboardIcon from '@lucide/svelte/icons/keyboard';
@@ -50,12 +49,12 @@
   import MonitorIcon from '@lucide/svelte/icons/monitor';
   import GithubIcon from '@lucide/svelte/icons/github';
   import pkg from '../../../package.json';
-  import { t } from '$lib/i18n';
+  import { t, type MessageKey } from '$lib/i18n';
 
   type SettingsSection =
     | 'appearance'
     | 'culling'
-    | 'loading'
+    | 'export'
     | 'shortcuts'
     | 'about';
 
@@ -75,9 +74,9 @@
       icon: SlidersHorizontalIcon,
     },
     {
-      id: 'loading',
-      label: t('settings.sectionLoading'),
-      icon: ZapIcon,
+      id: 'export',
+      label: t('settings.sectionExport'),
+      icon: DownloadIcon,
     },
     {
       id: 'shortcuts',
@@ -106,21 +105,21 @@
       .then((path) => {
         logDirPath = path;
       })
-      .catch((err) => {
-        logDirPath = 'Unable to determine log path';
+      .catch(() => {
+        logDirPath = t('settings.logPathUnavailable');
       });
   });
 
   async function handleOpenLogs() {
     try {
-      statusMessage = 'Opening logs folder...';
+      statusMessage = t('settings.logOpening');
       const opened = await openLogsFolder();
-      statusMessage = `Opened: ${opened}`;
+      statusMessage = t('settings.logOpened', { path: opened });
       setTimeout(() => {
         statusMessage = '';
       }, 4000);
     } catch (err) {
-      statusMessage = `Failed to open logs: ${err}`;
+      statusMessage = t('settings.logOpenFailed', { error: `${err}` });
       setTimeout(() => {
         statusMessage = '';
       }, 5000);
@@ -136,21 +135,23 @@
         isCopied = false;
       }, 2500);
     } catch (err) {
-      statusMessage = 'Failed to copy to clipboard';
+      statusMessage = t('settings.logCopyFailed');
     }
   }
 
   async function handleCopyDiagnosticReport() {
     isCopyingDiagnostic = true;
-    diagnosticStatus = 'Building diagnostic report...';
+    diagnosticStatus = t('settings.diagnosticBuilding');
     try {
       const report = await getDiagnosticReport(includeFilePaths);
       await navigator.clipboard.writeText(report);
       diagnosticStatus = includeFilePaths
-        ? 'Diagnostic report copied (includes file paths).'
-        : 'Diagnostic report copied — file paths were redacted.';
+        ? t('settings.diagnosticCopiedWithPaths')
+        : t('settings.diagnosticCopiedRedacted');
     } catch (err) {
-      diagnosticStatus = `Failed to copy diagnostic report: ${err}`;
+      diagnosticStatus = t('settings.diagnosticCopyFailed', {
+        error: `${err}`,
+      });
     } finally {
       isCopyingDiagnostic = false;
       setTimeout(() => {
@@ -159,35 +160,69 @@
     }
   }
 
-  function handleModeChange(mode: LoadingMode) {
-    loadingMode.set(mode);
-    info(`[Settings] Scanning mode changed to: ${mode}`);
-  }
-
   const themeOptions: {
     value: ThemePreference;
-    label: string;
-    description: string;
+    label: MessageKey;
+    description: MessageKey;
     icon: typeof SunIcon;
   }[] = [
     {
       value: 'light',
-      label: 'Light',
-      description: 'Bright surfaces for a lit room.',
+      label: 'settings.themeLight',
+      description: 'settings.themeLightHelp',
       icon: SunIcon,
     },
     {
       value: 'dark',
-      label: 'Dark',
-      description: 'Neutral grey for judging photos.',
+      label: 'settings.themeDark',
+      description: 'settings.themeDarkHelp',
       icon: MoonIcon,
     },
     {
       value: 'system',
-      label: 'System',
-      description: 'Follow this computer, and change with it.',
+      label: 'settings.themeSystem',
+      description: 'settings.themeSystemHelp',
       icon: MonitorIcon,
     },
+  ];
+
+  const loupeSurroundOptions: {
+    value: LoupeSurround;
+    label: MessageKey;
+  }[] = [
+    {
+      value: 'dark',
+      label: 'settings.loupeSurroundDarkNeutral',
+    },
+    {
+      value: 'midgrey',
+      label: 'settings.loupeSurroundMidGrey',
+    },
+  ];
+
+  const exportPresetOptions: {
+    value: ExportPreset;
+    label: MessageKey;
+  }[] = [
+    {
+      value: 'keep_folder_structure',
+      label: 'export.presetKeepFolderStructure',
+    },
+    { value: 'flat_folder', label: 'export.presetFlatFolder' },
+    {
+      value: 'subfolder_by_status',
+      label: 'export.presetSubfolderByStatus',
+    },
+  ];
+
+  const exportFileTypeOptions: {
+    value: ExportFileType;
+    label: MessageKey;
+  }[] = [
+    { value: 'raw_and_jpeg', label: 'export.fileTypeRawAndJpeg' },
+    { value: 'jpeg_only', label: 'export.fileTypeJpegOnly' },
+    { value: 'raw_only', label: 'export.fileTypeRawOnly' },
+    { value: 'heic_only', label: 'export.fileTypeHeicOnly' },
   ];
 
   const xmpNamingOptions: {
@@ -274,7 +309,7 @@
         <button
           type="button"
           onclick={() => (activeSection = section.id)}
-          class={`flex w-full items-center gap-2 rounded px-3 py-2 text-left text-sm transition-colors ${
+          class={`flex min-h-9 w-full items-center gap-2 rounded px-3 py-2 text-left text-sm transition-colors ${
             activeSection === section.id
               ? 'bg-sidebar-accent font-medium text-sidebar-accent-foreground'
               : 'hover:bg-sidebar-accent/60 text-muted-foreground hover:text-sidebar-foreground'
@@ -301,8 +336,7 @@
               {t('settings.sectionAppearance')}
             </h2>
             <p class="mt-1 text-sm text-muted-foreground">
-              The interface starts by following the operating system. A manual
-              choice is saved on this device.
+              {t('settings.themeDescription')}
             </p>
           </div>
 
@@ -311,7 +345,7 @@
               <button
                 type="button"
                 onclick={() => themePreference.set(option.value)}
-                class={`flex flex-col items-start rounded-md border p-3 text-left transition-colors ${
+                class={`flex min-h-9 flex-col items-start rounded-md border p-3 text-left transition-colors ${
                   $themePreference === option.value
                     ? 'border-primary bg-primary/5 ring-2 ring-primary/20'
                     : 'bg-card hover:bg-accent'
@@ -323,7 +357,7 @@
                     class="flex items-center gap-2 text-sm font-semibold text-foreground"
                   >
                     <option.icon class="h-4 w-4 text-muted-foreground" />
-                    {option.label}
+                    {t(option.label)}
                   </span>
                   {#if $themePreference === option.value}
                     <span
@@ -333,18 +367,56 @@
                   {/if}
                 </div>
                 <p class="mt-2 text-xs text-muted-foreground">
-                  {option.description}
+                  {t(option.description)}
                 </p>
               </button>
             {/each}
           </div>
           {#if $themePreference === 'system'}
             <p class="text-xs text-muted-foreground">
-              The system appearance is currently {$themeIsDark
-                ? 'dark'
-                : 'light'}.
+              {t(
+                $themeIsDark
+                  ? 'settings.themeSystemDark'
+                  : 'settings.themeSystemLight',
+              )}
             </p>
           {/if}
+
+          <div class="space-y-2">
+            <div>
+              <div
+                id="loupe-surround-label"
+                class="text-sm font-medium text-foreground"
+              >
+                {t('settings.loupeSurround')}
+              </div>
+              <p class="mt-0.5 text-xs text-muted-foreground">
+                {t('settings.loupeSurroundHelp')}
+              </p>
+              <div
+                role="radiogroup"
+                aria-labelledby="loupe-surround-label"
+                class="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2"
+              >
+                {#each loupeSurroundOptions as option (option.value)}
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={$preferences.loupeSurround === option.value}
+                    onclick={() =>
+                      preferences.patch({ loupeSurround: option.value })}
+                    class={`flex min-h-9 items-center justify-center rounded-md border px-3 py-2 text-center text-sm font-semibold transition-colors ${
+                      $preferences.loupeSurround === option.value
+                        ? 'border-primary bg-primary/5 text-foreground ring-2 ring-primary/20'
+                        : 'bg-card text-muted-foreground hover:bg-accent'
+                    }`}
+                  >
+                    {t(option.label)}
+                  </button>
+                {/each}
+              </div>
+            </div>
+          </div>
         </section>
       {:else if activeSection === 'culling'}
         <section aria-labelledby="settings-culling-title" class="space-y-5">
@@ -356,8 +428,7 @@
               {t('settings.sectionCulling')}
             </h2>
             <p class="mt-1 text-sm text-muted-foreground">
-              After you pick, reject, or unflag from the keyboard, move to the
-              next photo.
+              {t('settings.cullingDescription')}
             </p>
           </div>
 
@@ -366,16 +437,15 @@
           >
             <div>
               <div class="text-sm font-medium text-foreground">
-                Auto-advance
+                {t('settings.autoAdvance')}
               </div>
               <p class="mt-0.5 text-xs text-muted-foreground">
-                A full pass with P, X, and U. Turn it off to stay on the frame
-                you just marked.
+                {t('settings.autoAdvanceHelp')}
               </p>
             </div>
             <button
               type="button"
-              class={`h-8 shrink-0 rounded-md border px-3 text-xs font-medium transition-colors ${
+              class={`min-h-9 shrink-0 rounded-md border px-3 text-xs font-medium transition-colors ${
                 $autoAdvance
                   ? 'border-primary/30 bg-primary/10 text-primary'
                   : 'text-muted-foreground hover:text-foreground'
@@ -383,7 +453,9 @@
               aria-pressed={$autoAdvance}
               onclick={() => autoAdvance.set(!$autoAdvance)}
             >
-              {$autoAdvance ? 'On' : 'Off'}
+              {$autoAdvance
+                ? t('settings.autoAdvanceOn')
+                : t('settings.autoAdvanceOff')}
             </button>
           </div>
 
@@ -465,6 +537,7 @@
                   <Button
                     variant="outline"
                     size="sm"
+                    class="min-h-9"
                     onclick={handleExportFolderXmp}
                     disabled={xmpBusy}
                   >
@@ -473,6 +546,7 @@
                   <Button
                     variant="outline"
                     size="sm"
+                    class="min-h-9"
                     onclick={handleImportFolderXmp}
                     disabled={xmpBusy}
                   >
@@ -491,75 +565,105 @@
             {/if}
           </div>
         </section>
-      {:else if activeSection === 'loading'}
-        <section aria-labelledby="settings-loading-title" class="space-y-5">
+      {:else if activeSection === 'export'}
+        <section aria-labelledby="settings-export-title" class="space-y-5">
           <div>
             <h2
-              id="settings-loading-title"
+              id="settings-export-title"
               class="text-lg font-semibold tracking-tight text-foreground"
             >
-              {t('settings.loadingHeading')}
+              {t('settings.sectionExport')}
             </h2>
             <p class="mt-1 text-sm text-muted-foreground">
-              Controls how photos and thumbnail previews are indexed when
-              browsing folders.
+              {t('settings.exportDescription')}
             </p>
           </div>
 
-          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <button
-              type="button"
-              onclick={() => handleModeChange('lazy')}
-              class={`flex flex-col items-start rounded-md border p-4 text-left transition-colors ${
-                $loadingMode === 'lazy'
-                  ? 'border-primary bg-primary/5 ring-2 ring-primary/20'
-                  : 'bg-card hover:bg-accent'
-              }`}
-              aria-pressed={$loadingMode === 'lazy'}
+          <div>
+            <div
+              id="export-preset-label"
+              class="text-sm font-medium text-foreground"
             >
-              <div class="flex w-full items-center justify-between gap-2">
-                <span class="text-sm font-semibold text-foreground"
-                  >Lazy Loading (Recommended)</span
+              {t('settings.exportDefaultPreset')}
+            </div>
+            <div
+              role="radiogroup"
+              aria-labelledby="export-preset-label"
+              class="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3"
+            >
+              {#each exportPresetOptions as option (option.value)}
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={$preferences.defaultExportPreset ===
+                    option.value}
+                  onclick={() =>
+                    preferences.patch({
+                      defaultExportPreset: option.value,
+                    })}
+                  class={`flex min-h-9 items-center justify-center rounded-md border px-3 py-2 text-center text-sm font-semibold transition-colors ${
+                    $preferences.defaultExportPreset === option.value
+                      ? 'border-primary bg-primary/5 text-foreground ring-2 ring-primary/20'
+                      : 'bg-card text-muted-foreground hover:bg-accent'
+                  }`}
                 >
-                {#if $loadingMode === 'lazy'}
-                  <span
-                    class="rounded-full bg-primary/20 px-2 py-0.5 text-xs font-medium text-primary"
-                    >{t('common.active')}</span
-                  >
-                {/if}
-              </div>
-              <p class="mt-2 text-xs text-muted-foreground">
-                Renders photo metadata instantly and creates high-performance
-                WebP thumbnails on-the-fly via the custom Rust protocol.
-              </p>
-            </button>
+                  {t(option.label)}
+                </button>
+              {/each}
+            </div>
+          </div>
 
-            <button
-              type="button"
-              onclick={() => handleModeChange('sync')}
-              class={`flex flex-col items-start rounded-md border p-4 text-left transition-colors ${
-                $loadingMode === 'sync'
-                  ? 'border-primary bg-primary/5 ring-2 ring-primary/20'
-                  : 'bg-card hover:bg-accent'
-              }`}
-              aria-pressed={$loadingMode === 'sync'}
+          <div>
+            <div
+              id="export-file-type-label"
+              class="text-sm font-medium text-foreground"
             >
-              <div class="flex w-full items-center justify-between gap-2">
-                <span class="text-sm font-semibold text-foreground"
-                  >Sequential Sync</span
+              {t('settings.exportDefaultFileType')}
+            </div>
+            <div
+              role="radiogroup"
+              aria-labelledby="export-file-type-label"
+              class="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4"
+            >
+              {#each exportFileTypeOptions as option (option.value)}
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={$preferences.defaultExportFileType ===
+                    option.value}
+                  onclick={() =>
+                    preferences.patch({
+                      defaultExportFileType: option.value,
+                    })}
+                  class={`flex min-h-9 items-center justify-center rounded-md border px-3 py-2 text-center text-sm font-semibold transition-colors ${
+                    $preferences.defaultExportFileType === option.value
+                      ? 'border-primary bg-primary/5 text-foreground ring-2 ring-primary/20'
+                      : 'bg-card text-muted-foreground hover:bg-accent'
+                  }`}
                 >
-                {#if $loadingMode === 'sync'}
-                  <span
-                    class="rounded-full bg-primary/20 px-2 py-0.5 text-xs font-medium text-primary"
-                    >{t('common.active')}</span
-                  >
-                {/if}
+                  {t(option.label)}
+                </button>
+              {/each}
+            </div>
+          </div>
+
+          <div
+            class="flex items-center justify-between gap-4 rounded-md border bg-card p-4"
+          >
+            <div>
+              <div class="text-sm font-medium text-foreground">
+                {t('export.clearFlagAfterMove')}
               </div>
-              <p class="mt-2 text-xs text-muted-foreground">
-                Indexes all folder thumbnails upfront with micro-sleeps to
-                maintain smooth UI responsiveness before display.
+              <p class="mt-0.5 text-xs text-muted-foreground">
+                {t('export.clearFlagAfterMoveHelp')}
               </p>
-            </button>
+            </div>
+            <Switch
+              checked={$preferences.defaultClearFlagAfterMove}
+              aria-label={t('export.clearFlagAfterMove')}
+              onCheckedChange={(value) =>
+                preferences.patch({ defaultClearFlagAfterMove: value })}
+            />
           </div>
         </section>
       {:else if activeSection === 'shortcuts'}
@@ -572,7 +676,7 @@
               {t('settings.shortcutsHeading')}
             </h2>
             <p class="mt-1 text-sm text-muted-foreground">
-              The same keys as the ? overlay, grouped by context.
+              {t('settings.shortcutsDescription')}
             </p>
           </div>
 
@@ -582,12 +686,10 @@
                 class="flex items-center gap-2 text-sm font-semibold text-foreground"
               >
                 <EyeIcon class="h-4 w-4 text-primary" />
-                Photo Viewer
+                {t('settings.shortcutsViewerHeading')}
               </h3>
               <p class="mt-1 text-xs text-muted-foreground">
-                The same keys as the ? overlay while a frame is open. Drag pans
-                a zoomed frame. Double-click swaps 100% and 250%. The scroll
-                wheel or a pinch zooms.
+                {t('settings.shortcutsViewerHelp')}
               </p>
             </div>
             <div class="px-4 py-1">
@@ -601,10 +703,10 @@
                 class="flex items-center gap-2 text-sm font-semibold text-foreground"
               >
                 <PlayIcon class="h-4 w-4 text-primary" />
-                Slideshow
+                {t('settings.shortcutsSlideshowHeading')}
               </h3>
               <p class="mt-1 text-xs text-muted-foreground">
-                Keys while a slideshow is playing. Fullscreen stays on F11.
+                {t('settings.shortcutsSlideshowHelp')}
               </p>
             </div>
             <div class="px-4 py-1">
@@ -618,11 +720,10 @@
                 class="flex items-center gap-2 text-sm font-semibold text-foreground"
               >
                 <CompassIcon class="h-4 w-4 text-primary" />
-                Grid
+                {t('settings.shortcutsGridHeading')}
               </h3>
               <p class="mt-1 text-xs text-muted-foreground">
-                Move through the folder, then mark frames without leaving the
-                grid.
+                {t('settings.shortcutsGridHelp')}
               </p>
             </div>
             <div class="px-4 py-1">
@@ -640,12 +741,16 @@
               {t('settings.sectionAbout')}
             </h2>
             <p class="mt-1 text-sm text-muted-foreground">
-              Lixa Gallery is a local desktop app for culling shoots. Photos,
-              picks and thumbnails stay on this device — nothing is uploaded or
-              synced.
+              {t('settings.aboutDescription')}
             </p>
             <p class="mt-2 text-xs text-muted-foreground">
-              Version {pkg.version} · Local-only
+              {t('settings.aboutOfflineFonts')}
+            </p>
+            <p class="mt-1 text-xs text-muted-foreground">
+              {t('settings.aboutZeroTelemetry')}
+            </p>
+            <p class="mt-2 text-xs text-muted-foreground">
+              {t('settings.aboutVersion', { version: pkg.version })}
             </p>
           </div>
 
@@ -655,13 +760,12 @@
               <div class="min-w-0 flex-1 space-y-4">
                 <div>
                   <h3 class="text-sm font-semibold text-foreground">
-                    Diagnostics &amp; Troubleshooting
+                    {t('settings.diagnosticsHeading')}
                   </h3>
                   <p
                     class="mt-0.5 text-xs leading-relaxed text-muted-foreground"
                   >
-                    Logs are stored locally on your device to help troubleshoot
-                    bugs, crashes, and performance issues.
+                    {t('settings.diagnosticsHelp')}
                   </p>
                 </div>
 
@@ -670,7 +774,7 @@
                     class="text-xs font-semibold uppercase tracking-wider text-muted-foreground"
                     for="log-path"
                   >
-                    Log Directory Location
+                    {t('settings.logDirectoryLabel')}
                   </label>
                   <div
                     class="mt-1.5 flex flex-col gap-2 sm:flex-row sm:items-center"
@@ -679,7 +783,7 @@
                       id="log-path"
                       type="text"
                       readonly
-                      value={logDirPath || 'Loading log directory path...'}
+                      value={logDirPath || t('settings.logDirectoryLoading')}
                       class="w-full rounded-md border bg-muted/40 px-3 py-2 font-mono text-xs text-foreground focus:outline-none"
                     />
                     <div class="flex shrink-0 gap-2">
@@ -687,25 +791,25 @@
                         variant="outline"
                         size="sm"
                         onclick={handleCopyLogPath}
-                        class="flex items-center gap-1.5"
-                        title="Copy log directory path"
+                        class="flex min-h-9 items-center gap-1.5"
+                        title={t('settings.logCopyPathTitle')}
                       >
                         {#if isCopied}
                           <CheckIcon class="h-4 w-4 text-green-500" />
-                          <span>Copied</span>
+                          <span>{t('common.copied')}</span>
                         {:else}
                           <CopyIcon class="h-4 w-4" />
-                          <span>Copy</span>
+                          <span>{t('common.copy')}</span>
                         {/if}
                       </Button>
                       <Button
                         variant="default"
                         size="sm"
                         onclick={handleOpenLogs}
-                        class="flex items-center gap-1.5"
+                        class="flex min-h-9 items-center gap-1.5"
                       >
                         <FolderOpenIcon class="h-4 w-4" />
-                        <span>Open Folder</span>
+                        <span>{t('common.openFolder')}</span>
                       </Button>
                     </div>
                   </div>
@@ -720,12 +824,10 @@
                   <div
                     class="text-xs font-semibold uppercase tracking-wider text-muted-foreground"
                   >
-                    Diagnostic report
+                    {t('settings.diagnosticReportLabel')}
                   </div>
                   <p class="text-xs leading-relaxed text-muted-foreground">
-                    Copies a short plain-text report (app version, OS, recent
-                    logs) to your clipboard. File paths are scrubbed by default
-                    — nothing is sent anywhere.
+                    {t('settings.diagnosticReportHelp')}
                   </p>
                   <div class="flex flex-wrap items-center gap-3">
                     <Button
@@ -733,14 +835,14 @@
                       size="sm"
                       onclick={handleCopyDiagnosticReport}
                       disabled={isCopyingDiagnostic}
-                      class="flex items-center gap-1.5"
-                      title="Copy diagnostic report"
+                      class="flex min-h-9 items-center gap-1.5"
+                      title={t('settings.diagnosticCopyTitle')}
                     >
                       <CopyIcon class="h-4 w-4" />
-                      <span>Copy Diagnostic Report</span>
+                      <span>{t('settings.diagnosticCopyButton')}</span>
                     </Button>
                     <label
-                      class="flex items-center gap-2 text-xs text-muted-foreground"
+                      class="flex min-h-9 items-center gap-2 text-xs text-muted-foreground"
                       for="include-file-paths"
                     >
                       <input
@@ -749,7 +851,7 @@
                         bind:checked={includeFilePaths}
                         class="h-4 w-4 accent-primary"
                       />
-                      <span>Include file paths</span>
+                      <span>{t('settings.diagnosticIncludeFilePaths')}</span>
                     </label>
                   </div>
                   {#if diagnosticStatus}
@@ -766,15 +868,10 @@
                     />
                     <div class="text-xs leading-relaxed text-muted-foreground">
                       <p class="font-medium text-foreground">
-                        How to report an issue:
+                        {t('settings.issueReportHeading')}
                       </p>
                       <p class="mt-0.5">
-                        When opening a bug report or feature request on GitHub,
-                        attach the active <code
-                          class="rounded bg-muted px-1 py-0.5 font-mono"
-                          >Lixa Gallery.log</code
-                        > file from this directory. It includes application event
-                        logs, error stack traces, and crash information.
+                        {t('settings.issueReportHelp')}
                       </p>
                     </div>
                   </div>
@@ -788,13 +885,10 @@
               <ShieldCheckIcon class="mt-0.5 h-5 w-5 shrink-0 text-primary" />
               <div class="space-y-2">
                 <h3 class="text-sm font-semibold text-foreground">
-                  Privacy &amp; Data Storage
+                  {t('settings.privacyHeading')}
                 </h3>
                 <p class="text-xs leading-relaxed text-muted-foreground">
-                  Lixa Gallery operates 100% locally with zero network calls by
-                  default. Photos are never uploaded or synced to external
-                  servers. All picks and thumbnails are saved inside your
-                  operating system's local application data directory.
+                  {t('settings.privacyHelp')}
                 </p>
                 <p
                   class="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground"
@@ -806,7 +900,7 @@
                     rel="noreferrer"
                   >
                     <GithubIcon class="h-3.5 w-3.5" />
-                    GitHub Repository
+                    {t('settings.privacyGithubRepo')}
                   </a>
                   <span aria-hidden="true">·</span>
                   <a
@@ -815,7 +909,7 @@
                     target="_blank"
                     rel="noreferrer"
                   >
-                    PRIVACY.md
+                    {t('settings.privacyPolicyLink')}
                   </a>
                 </p>
               </div>
