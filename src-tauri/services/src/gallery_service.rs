@@ -4,8 +4,8 @@ use gallery_core::formats::{group_raw_jpeg_pairs, is_heic_path, is_raw_path};
 use gallery_core::fs::FileSystem;
 use gallery_core::image::ImageProcessor;
 use gallery_core::models::{
-    classify_source_error, FileMetadata, FolderNode, FolderScanResult, FolderStats, GalleryError,
-    LoadingMode, PhotoMetadata, Result,
+    classify_source_error, is_source_unavailable_io, FileMetadata, FolderNode, FolderScanResult,
+    FolderStats, GalleryError, LoadingMode, PhotoMetadata, Result,
 };
 use gallery_core::repos::{CachedPhotoRecord, FolderStatsRepository, PhotoRepository};
 use gallery_core::thumbnail_cache::stored_thumbnail_is_current;
@@ -349,6 +349,18 @@ impl GalleryService {
                             Err(gallery_core::models::GalleryError::Cancelled) => {
                                 Err(gallery_core::models::GalleryError::Cancelled)
                             }
+                            Err(err) if is_missing_source_error(&err) => {
+                                // The file (or its whole source) went away
+                                // mid-scan: recording `unreadable_reason`
+                                // here would corrupt the cached row with a
+                                // per-file verdict that was never earned.
+                                // Skip the write and keep the row intact.
+                                log::warn!(
+                                    "Source unavailable during scan ({path}): {err}; \
+                                     cached row kept"
+                                );
+                                Err(err)
+                            }
                             Err(err) => {
                                 let reason = format_unreadable_reason(&err);
                                 log::warn!("Unreadable file during scan ({path}): {reason}");
@@ -379,6 +391,8 @@ impl GalleryService {
                         return Err(gallery_core::models::GalleryError::Cancelled);
                     }
                     Err(err) => {
+                        // Missing-source error: already warned, row kept
+                        // intact on purpose instead of marked unreadable.
                         log::debug!("Scan materialize skipped: {err}");
                     }
                 }
@@ -529,6 +543,17 @@ impl GalleryService {
                             }
                             Err(gallery_core::models::GalleryError::Cancelled) => {
                                 log::debug!("Background materialize skipped: cancelled");
+                                None
+                            }
+                            Err(err) if is_missing_source_error(&err) => {
+                                // Same rule as the Sync path: a disconnect or
+                                // missing source is a session failure, not a
+                                // per-file verdict. Never overwrite the
+                                // cached DB row with `unreadable_reason`.
+                                log::warn!(
+                                    "Source unavailable during background scan \
+                                     ({path}): {err}; cached row kept"
+                                );
                                 None
                             }
                             Err(err) => {
@@ -987,6 +1012,59 @@ fn format_unreadable_reason(err: impl std::fmt::Display) -> String {
         s.push('…');
         s
     }
+}
+
+/// True when a materialize error means the source went away mid-session: a
+/// disconnected drive, a renamed/removed folder (parent dir missing), or a
+/// listed file that no longer exists. Persisting `unreadable_reason` for
+/// those would corrupt cached rows with a per-file verdict that was never
+/// earned; only genuine decode/format corruption on an existing, readable
+/// file is allowed through (see `infra::image::convert_inner`, which returns
+/// `GalleryError::Image` for that case).
+///
+/// `ImageWorkScheduler` flattens job failures into `GalleryError::Unknown`
+/// holding the original `Display` text (`JobError::Failed`), so the two
+/// flattened missing-source shapes — `Source unavailable (path): reason` and
+/// `IO error: <detail> (os error N)` — are classified with the same rules as
+/// the typed variants. `NotFound`/ENOENT is deliberately included here: a
+/// file that existed while listing but no longer stats is a missing-source
+/// condition, and later scans prune the stale row once the source returns.
+fn is_missing_source_error(err: &GalleryError) -> bool {
+    match err {
+        GalleryError::SourceUnavailable { .. } => true,
+        GalleryError::Io(io_err) => is_source_unavailable_io(io_err),
+        GalleryError::Unknown(message) => missing_source_text(message),
+        _ => false,
+    }
+}
+
+/// Classify a scheduler-flattened error message from an
+/// [`GalleryError::SourceUnavailable`] or [`GalleryError::Io`] `Display`.
+fn missing_source_text(message: &str) -> bool {
+    let text = message
+        .strip_prefix("Unknown error: ")
+        .unwrap_or(message)
+        .trim_start();
+    if text.starts_with("Source unavailable (") {
+        return true;
+    }
+    let Some(detail) = text.strip_prefix("IO error: ") else {
+        return false;
+    };
+    match io_os_error_code(detail) {
+        Some(code) => is_source_unavailable_io(&std::io::Error::from_raw_os_error(code)),
+        None => false,
+    }
+}
+
+/// Extract the trailing `(os error N)` that `std::io::Error` renders for raw
+/// OS codes, e.g. `"Stale file handle (os error 116)"` -> `Some(116)`.
+fn io_os_error_code(text: &str) -> Option<i32> {
+    let rest = text
+        .rfind("(os error ")
+        .map(|index| &text[index + "(os error ".len()..])?;
+    let digits = rest.split(')').next()?;
+    digits.parse::<i32>().ok()
 }
 
 async fn flush_chunk(

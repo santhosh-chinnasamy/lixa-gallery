@@ -47,6 +47,32 @@ test('tp pluralizes pickedCount for 0, 1, 2, and 1000', () => {
   assert.equal(tp(1000, 'pickedCount.one', 'pickedCount.other'), '1000 picked');
 });
 
+test('Clear Folder Picks copy uses the canonical label', () => {
+  assert.equal(t('picks.clearCurrentSelection'), 'Clear Folder Picks');
+  assert.equal(t('picks.clearFolder'), 'Clear Folder Picks');
+  assert.equal(
+    t('picks.clearCurrentFolderTitle'),
+    'Clear Current Folder Picks',
+  );
+});
+
+test('Clear Folder Picks confirmation names the exact picks count', () => {
+  assert.equal(
+    t('picks.clearCurrentFolderDescription', {
+      count: tp(1, 'picksCount.one', 'picksCount.other'),
+      folder: 'Wedding',
+    }),
+    'Are you sure you want to remove 1 pick from Wedding?',
+  );
+  assert.equal(
+    t('picks.clearCurrentFolderDescription', {
+      count: tp(5, 'picksCount.one', 'picksCount.other'),
+      folder: 'Wedding',
+    }),
+    'Are you sure you want to remove 5 picks from Wedding?',
+  );
+});
+
 test('every value in en.json is a non-empty trimmed string', () => {
   for (const [key, value] of Object.entries(en)) {
     assert.equal(typeof value, 'string', `${key} should be a string`);

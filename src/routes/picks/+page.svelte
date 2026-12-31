@@ -47,7 +47,7 @@
   import { probe, startProbeSession } from '$lib/debugProbe';
   import { folderDisplayName, isPathInsideFolder } from '../../lib/pathMatch';
   import { get } from 'svelte/store';
-  import { t } from '$lib/i18n';
+  import { t, tp } from '$lib/i18n';
 
   let exportStatus = $state('');
   let isExporting = $state(false);
@@ -865,6 +865,11 @@
   bind:open={showClearFolderConfirmation}
   title={t('picks.clearCurrentFolderTitle')}
   description={t('picks.clearCurrentFolderDescription', {
+    count: tp(
+      $currentFolderFavoritesCount,
+      'picksCount.one',
+      'picksCount.other',
+    ),
     folder: $currentFolder
       ? folderDisplayName($currentFolder)
       : t('picks.thisFolder'),

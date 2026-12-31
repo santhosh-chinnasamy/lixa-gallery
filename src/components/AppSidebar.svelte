@@ -82,7 +82,7 @@
   >
     <button
       onclick={handleHomeClick}
-      class="flex min-w-0 items-center gap-2 rounded-md px-1 py-1 transition-opacity hover:opacity-80 group-data-[collapsible=icon]:hidden"
+      class="flex min-h-8 min-w-0 items-center gap-2 rounded-md px-1 py-1 transition-opacity hover:opacity-80 group-data-[collapsible=icon]:hidden max-md:min-h-9"
       title={t('nav.goToHome')}
     >
       <span class="truncate text-base font-semibold tracking-tight"
@@ -96,7 +96,7 @@
     ></div>
     <button
       onclick={handleHomeClick}
-      class="hidden rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent group-data-[collapsible=icon]:block"
+      class="hidden h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent group-data-[collapsible=icon]:flex max-md:h-9 max-md:w-9"
       title={t('nav.home')}
       aria-label={t('nav.home')}
     >
@@ -105,7 +105,7 @@
     <Sidebar.Trigger
       title={t('nav.toggleSidebar')}
       aria-label={t('nav.toggleSidebar')}
-      class="shrink-0"
+      class="h-8 w-8 shrink-0 max-md:h-9 max-md:w-9"
     />
   </Sidebar.Header>
 
@@ -126,7 +126,7 @@
                   <a
                     href={item.url}
                     {...props}
-                    class="flex w-full items-center gap-3 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:gap-0"
+                    class="flex min-h-8 w-full items-center gap-3 py-1.5 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:gap-0 max-md:min-h-9"
                     title={item.title}
                     onclick={() => handleNavClick(item.url)}
                   >
@@ -150,7 +150,7 @@
             <Sidebar.MenuButton
               onclick={toggleRecent}
               aria-expanded={isRecentOpen}
-              class="w-full justify-between gap-3 px-4 py-2 text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+              class="min-h-8 w-full justify-between gap-3 px-4 py-1.5 text-muted-foreground hover:bg-accent hover:text-accent-foreground max-md:min-h-9"
             >
               <div class="flex items-center gap-3">
                 <FolderIcon size={20} class="text-muted-foreground" />
@@ -175,7 +175,7 @@
                     <Sidebar.MenuSubItem>
                       <button
                         onclick={() => handleRecentClick(path)}
-                        class={`flex w-full items-center gap-2 rounded-md px-3 py-1.5 text-left text-sm transition-colors ${$currentFolder === path ? 'bg-primary/10 font-medium text-primary' : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground'}`}
+                        class={`flex min-h-8 w-full items-center gap-2 rounded-md px-3 py-1.5 text-left text-sm transition-colors max-md:min-h-9 ${$currentFolder === path ? 'bg-primary/10 font-medium text-primary' : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground'}`}
                         title={path}
                       >
                         <span class="truncate">{folderDisplayName(path)}</span>
@@ -206,7 +206,7 @@
                   <a
                     href={item.url}
                     {...props}
-                    class="flex w-full items-center gap-3 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:gap-0"
+                    class="flex min-h-8 w-full items-center gap-3 py-1.5 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:gap-0 max-md:min-h-9"
                     title={item.title}
                     onclick={() => handleNavClick(item.url)}
                   >
@@ -219,7 +219,7 @@
                     <span class="text-sm group-data-[collapsible=icon]:hidden"
                       >{item.title}</span
                     >
-                    {#if item.title === 'Picks'}
+                    {#if item.url === '/picks'}
                       {@const onPicksPage = page.url.pathname === '/picks'}
                       {@const badgeCount = onPicksPage
                         ? $favorites.size
@@ -287,7 +287,7 @@
             <a
               href="/settings"
               {...props}
-              class="flex w-full items-center gap-3 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:gap-0"
+              class="flex min-h-8 w-full items-center gap-3 py-1.5 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:gap-0 max-md:min-h-9"
               title={t('nav.settings')}
               onclick={() => handleNavClick('/settings')}
             >
