@@ -5,6 +5,8 @@ use thiserror::Error;
 pub enum GalleryError {
     #[error("IO error: {0}")]
     Io(#[from] std::io::Error),
+    #[error("Source unavailable ({path}): {reason}")]
+    SourceUnavailable { path: String, reason: String },
     #[error("Database error: {0}")]
     Db(String),
     #[error("Invalid path: {0}")]
@@ -27,6 +29,169 @@ pub enum LoadingMode {
 }
 
 pub type Result<T> = std::result::Result<T, GalleryError>;
+
+/// Structured description of an unavailable external source (SD card, USB
+/// drive, or NAS share) for callers that need to surface a reconnect prompt.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SourceUnavailableInfo {
+    pub path: String,
+    pub reason: String,
+}
+
+/// True when the I/O error indicates the source itself disconnected or is
+/// unreachable (as opposed to a single missing or unreadable file).
+///
+/// `NotFound` is included so a missing root directory can be classified as an
+/// unavailable source; callers must only apply this at directory-root
+/// operations, never to individual file/sidecar stats.
+pub fn is_source_unavailable_io(err: &std::io::Error) -> bool {
+    use std::io::ErrorKind;
+
+    if matches!(
+        err.kind(),
+        ErrorKind::NotFound
+            | ErrorKind::NotConnected
+            | ErrorKind::NetworkUnreachable
+            | ErrorKind::HostUnreachable
+            | ErrorKind::ConnectionAborted
+            | ErrorKind::ConnectionReset
+            | ErrorKind::TimedOut
+    ) {
+        return true;
+    }
+
+    err.raw_os_error()
+        .is_some_and(raw_os_code_is_source_unavailable)
+}
+
+#[cfg(unix)]
+fn raw_os_code_is_source_unavailable(code: i32) -> bool {
+    const ENODEV: i32 = 19;
+    const ENXIO: i32 = 6;
+    const EIO: i32 = 5;
+
+    // ESTALE, ETIMEDOUT, EHOSTDOWN, EHOSTUNREACH, ENOTCONN differ between
+    // Linux and macOS/BSD.
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "dragonfly"
+    ))]
+    const DISCONNECT_CODES: [i32; 5] = [70, 60, 64, 65, 57];
+    #[cfg(not(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "dragonfly"
+    )))]
+    const DISCONNECT_CODES: [i32; 5] = [116, 110, 112, 113, 107];
+
+    code == ENODEV || code == ENXIO || code == EIO || DISCONNECT_CODES.contains(&code)
+}
+
+#[cfg(windows)]
+fn raw_os_code_is_source_unavailable(code: i32) -> bool {
+    const ERROR_NOT_READY: i32 = 21;
+    const ERROR_BAD_NETPATH: i32 = 53;
+    const ERROR_DEV_NOT_EXIST: i32 = 55;
+    const ERROR_NETNAME_DELETED: i32 = 64;
+    const ERROR_DEVICE_NOT_CONNECTED: i32 = 1167;
+    const ERROR_CONNECTION_UNAVAIL: i32 = 1201;
+    const ERROR_CONNECTION_INVALID: i32 = 1229;
+    const ERROR_NETWORK_UNREACHABLE: i32 = 1231;
+    const ERROR_HOST_UNREACHABLE: i32 = 1232;
+    const ERROR_CONNECTION_ABORTED: i32 = 1236;
+    const ERROR_DEVICE_REMOVED: i32 = 1617;
+
+    matches!(
+        code,
+        ERROR_NOT_READY
+            | ERROR_BAD_NETPATH
+            | ERROR_DEV_NOT_EXIST
+            | ERROR_NETNAME_DELETED
+            | ERROR_DEVICE_NOT_CONNECTED
+            | ERROR_CONNECTION_UNAVAIL
+            | ERROR_CONNECTION_INVALID
+            | ERROR_NETWORK_UNREACHABLE
+            | ERROR_HOST_UNREACHABLE
+            | ERROR_CONNECTION_ABORTED
+            | ERROR_DEVICE_REMOVED
+    )
+}
+
+#[cfg(not(any(unix, windows)))]
+fn raw_os_code_is_source_unavailable(_code: i32) -> bool {
+    false
+}
+
+/// True for temporary I/O failures worth a single bounded retry.
+///
+/// Persistent failures (disconnects, permissions, missing paths) are not
+/// transient and must return immediately.
+pub fn is_transient_io(err: &std::io::Error) -> bool {
+    use std::io::ErrorKind;
+
+    if matches!(
+        err.kind(),
+        ErrorKind::Interrupted
+            | ErrorKind::TimedOut
+            | ErrorKind::WouldBlock
+            | ErrorKind::ConnectionReset
+    ) {
+        return true;
+    }
+
+    err.raw_os_error().is_some_and(raw_os_code_is_transient)
+}
+
+#[cfg(unix)]
+fn raw_os_code_is_transient(code: i32) -> bool {
+    // EAGAIN and ESTALE differ between Linux and macOS/BSD.
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "dragonfly"
+    ))]
+    const TRANSIENT_CODES: [i32; 2] = [35, 70];
+    #[cfg(not(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "dragonfly"
+    )))]
+    const TRANSIENT_CODES: [i32; 2] = [11, 116];
+
+    TRANSIENT_CODES.contains(&code)
+}
+
+#[cfg(not(unix))]
+fn raw_os_code_is_transient(_code: i32) -> bool {
+    false
+}
+
+/// Classify an I/O failure from a directory-root operation. Disconnect-style
+/// errors become [`GalleryError::SourceUnavailable`]; everything else stays
+/// a plain I/O error.
+pub fn classify_source_error(path: impl Into<String>, err: std::io::Error) -> GalleryError {
+    if is_source_unavailable_io(&err) {
+        GalleryError::SourceUnavailable {
+            path: path.into(),
+            reason: err.to_string(),
+        }
+    } else {
+        GalleryError::Io(err)
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FileMetadata {
@@ -656,5 +821,178 @@ mod tests {
         };
         let json = serde_json::to_string(&no_label).unwrap();
         assert!(!json.contains("label"));
+    }
+
+    #[test]
+    fn source_unavailable_info_round_trips_through_json() {
+        let info = SourceUnavailableInfo {
+            path: "/Volumes/SD_CARD".to_string(),
+            reason: "device removed".to_string(),
+        };
+        let json = serde_json::to_string(&info).unwrap();
+        assert!(json.contains("\"path\":\"/Volumes/SD_CARD\""));
+        assert!(json.contains("\"reason\":\"device removed\""));
+        let back: SourceUnavailableInfo = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, info);
+    }
+
+    #[test]
+    fn classify_source_error_keeps_disconnects_distinct_from_other_io() {
+        let err = std::io::Error::new(std::io::ErrorKind::NotConnected, "device gone");
+        let classified = classify_source_error("/Volumes/Card", err);
+        match classified {
+            GalleryError::SourceUnavailable { path, reason } => {
+                assert_eq!(path, "/Volumes/Card");
+                assert!(reason.contains("device gone"), "{reason}");
+            }
+            other => panic!("expected SourceUnavailable, got {other:?}"),
+        }
+        assert_eq!(
+            GalleryError::SourceUnavailable {
+                path: "/Volumes/Card".to_string(),
+                reason: "device gone".to_string(),
+            }
+            .to_string(),
+            "Source unavailable (/Volumes/Card): device gone"
+        );
+
+        let err = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied");
+        assert!(matches!(
+            classify_source_error("/photos", err),
+            GalleryError::Io(err) if err.kind() == std::io::ErrorKind::PermissionDenied
+        ));
+    }
+
+    #[test]
+    fn source_unavailable_io_matches_disconnect_error_kinds() {
+        for kind in [
+            std::io::ErrorKind::NotFound,
+            std::io::ErrorKind::NotConnected,
+            std::io::ErrorKind::NetworkUnreachable,
+            std::io::ErrorKind::HostUnreachable,
+            std::io::ErrorKind::ConnectionAborted,
+            std::io::ErrorKind::ConnectionReset,
+            std::io::ErrorKind::TimedOut,
+        ] {
+            assert!(
+                is_source_unavailable_io(&std::io::Error::new(kind, "gone")),
+                "{kind:?} should be classified as source unavailable"
+            );
+        }
+
+        for kind in [
+            std::io::ErrorKind::PermissionDenied,
+            std::io::ErrorKind::InvalidInput,
+            std::io::ErrorKind::AlreadyExists,
+            std::io::ErrorKind::Interrupted,
+            std::io::ErrorKind::WouldBlock,
+        ] {
+            assert!(
+                !is_source_unavailable_io(&std::io::Error::new(kind, "not a disconnect")),
+                "{kind:?} should not be classified as source unavailable"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn source_unavailable_io_matches_unix_device_and_network_codes() {
+        // ENODEV, ENXIO, EIO are the same on Linux and macOS/BSD.
+        for code in [19, 6, 5] {
+            assert!(
+                is_source_unavailable_io(&std::io::Error::from_raw_os_error(code)),
+                "errno {code} should be source unavailable"
+            );
+        }
+
+        #[cfg(any(
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "freebsd",
+            target_os = "netbsd",
+            target_os = "openbsd",
+            target_os = "dragonfly"
+        ))]
+        let disconnect_codes = [70, 60, 64, 65, 57];
+        #[cfg(not(any(
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "freebsd",
+            target_os = "netbsd",
+            target_os = "openbsd",
+            target_os = "dragonfly"
+        )))]
+        let disconnect_codes = [116, 110, 112, 113, 107];
+
+        for code in disconnect_codes {
+            assert!(
+                is_source_unavailable_io(&std::io::Error::from_raw_os_error(code)),
+                "errno {code} should be source unavailable"
+            );
+        }
+
+        // EACCES (PermissionDenied) stays a regular I/O error.
+        assert!(!is_source_unavailable_io(
+            &std::io::Error::from_raw_os_error(13)
+        ));
+    }
+
+    #[test]
+    fn transient_io_matches_only_retryable_error_kinds() {
+        for kind in [
+            std::io::ErrorKind::Interrupted,
+            std::io::ErrorKind::TimedOut,
+            std::io::ErrorKind::WouldBlock,
+            std::io::ErrorKind::ConnectionReset,
+        ] {
+            assert!(
+                is_transient_io(&std::io::Error::new(kind, "try again")),
+                "{kind:?} should be transient"
+            );
+        }
+
+        for kind in [
+            std::io::ErrorKind::PermissionDenied,
+            std::io::ErrorKind::NotFound,
+            std::io::ErrorKind::NotConnected,
+            std::io::ErrorKind::InvalidInput,
+        ] {
+            assert!(
+                !is_transient_io(&std::io::Error::new(kind, "do not retry")),
+                "{kind:?} should not be transient"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn transient_io_matches_unix_eagain_and_estale_codes() {
+        #[cfg(any(
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "freebsd",
+            target_os = "netbsd",
+            target_os = "openbsd",
+            target_os = "dragonfly"
+        ))]
+        let transient_codes = [35, 70];
+        #[cfg(not(any(
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "freebsd",
+            target_os = "netbsd",
+            target_os = "openbsd",
+            target_os = "dragonfly"
+        )))]
+        let transient_codes = [11, 116];
+
+        for code in transient_codes {
+            assert!(
+                is_transient_io(&std::io::Error::from_raw_os_error(code)),
+                "errno {code} should be transient"
+            );
+        }
+
+        assert!(!is_transient_io(&std::io::Error::from_raw_os_error(13)));
     }
 }

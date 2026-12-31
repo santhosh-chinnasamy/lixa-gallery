@@ -4,7 +4,8 @@ use gallery_core::formats::{group_raw_jpeg_pairs, is_heic_path, is_raw_path};
 use gallery_core::fs::FileSystem;
 use gallery_core::image::ImageProcessor;
 use gallery_core::models::{
-    FileMetadata, FolderNode, FolderScanResult, FolderStats, LoadingMode, PhotoMetadata, Result,
+    classify_source_error, FileMetadata, FolderNode, FolderScanResult, FolderStats, GalleryError,
+    LoadingMode, PhotoMetadata, Result,
 };
 use gallery_core::repos::{CachedPhotoRecord, FolderStatsRepository, PhotoRepository};
 use gallery_core::thumbnail_cache::stored_thumbnail_is_current;
@@ -76,7 +77,23 @@ impl GalleryService {
         );
 
         let folder_path = PathBuf::from(folder);
-        let image_files = self.fs.list_images_in_dir(&folder_path).await?;
+        // Resolve the root listing before touching cached metadata: a
+        // disconnected source must leave photos, cull flags, and marks intact.
+        let image_files = match self.fs.list_images_in_dir(&folder_path).await {
+            Ok(files) => files,
+            Err(GalleryError::SourceUnavailable { path, reason }) => {
+                log::warn!("Source unavailable during scan ({path}): {reason}");
+                return Err(GalleryError::SourceUnavailable { path, reason });
+            }
+            Err(GalleryError::Io(io_err)) => {
+                let err = classify_source_error(folder, io_err);
+                if let GalleryError::SourceUnavailable { path, reason } = &err {
+                    log::warn!("Source unavailable during scan ({path}): {reason}");
+                }
+                return Err(err);
+            }
+            Err(err) => return Err(err),
+        };
         let groups = group_raw_jpeg_pairs(image_files);
         let file_count = groups.len();
 
@@ -771,7 +788,16 @@ impl GalleryService {
     /// Direct, non-recursive stats for one folder: one directory listing and
     /// one byte-size stat per primary/sidecar file, with no image decoding.
     async fn compute_direct_folder_stats(&self, folder_path: &Path) -> Result<FolderStats> {
-        let image_files = self.fs.list_images_in_dir(folder_path).await?;
+        let image_files =
+            self.fs
+                .list_images_in_dir(folder_path)
+                .await
+                .map_err(|err| match err {
+                    GalleryError::Io(io_err) => {
+                        classify_source_error(folder_path.to_string_lossy().into_owned(), io_err)
+                    }
+                    other => other,
+                })?;
         let groups = group_raw_jpeg_pairs(image_files);
 
         let mut stats = FolderStats {

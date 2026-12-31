@@ -1,6 +1,6 @@
 use async_trait::async_trait;
-use gallery_core::fs::FileSystem;
-use gallery_core::models::{FileMetadata, GalleryError, Result};
+use gallery_core::fs::{retry_transient_io, FileSystem};
+use gallery_core::models::{classify_source_error, FileMetadata, GalleryError, Result};
 use std::{
     ffi::OsString,
     io::{self, ErrorKind},
@@ -88,49 +88,25 @@ impl FileSystem for LocalFileSystem {
     }
 
     async fn list_images_in_dir(&self, dir: &Path) -> Result<Vec<PathBuf>> {
-        let mut entries = fs::read_dir(dir).await?;
-        let mut images = Vec::new();
-
-        while let Some(entry) = entries.next_entry().await? {
-            let path = entry.path();
-            if path.is_dir() {
-                continue;
-            }
-            if let Some(file_name) = path.file_name().and_then(|s| s.to_str()) {
-                if file_name.starts_with('.') {
-                    continue;
-                }
-            }
-            if let Some(ext) = path.extension().and_then(|s| s.to_str()) {
-                if crate::formats::is_scanned_image_extension(ext) {
-                    images.push(path);
-                }
-            }
+        let read_images = || read_images_in_dir(dir);
+        match retry_transient_io(read_images).await {
+            Ok(images) => Ok(images),
+            Err(err) => Err(classify_source_error(
+                dir.to_string_lossy().into_owned(),
+                err,
+            )),
         }
-        Ok(images)
     }
 
     async fn list_subfolders(&self, dir: &Path) -> Result<Vec<PathBuf>> {
-        let mut entries = fs::read_dir(dir).await?;
-        let mut folders = Vec::new();
-
-        while let Some(entry) = entries.next_entry().await? {
-            // `file_type` does not follow symlinks, so a link to a directory
-            // is not reported as a directory. That stops a link back to a
-            // parent from being walked forever.
-            let file_type = match entry.file_type().await {
-                Ok(file_type) => file_type,
-                Err(_) => continue,
-            };
-            if !file_type.is_dir() {
-                continue;
-            }
-            if entry.file_name().to_string_lossy().starts_with('.') {
-                continue;
-            }
-            folders.push(entry.path());
+        let read_folders = || read_subfolders_in_dir(dir);
+        match retry_transient_io(read_folders).await {
+            Ok(folders) => Ok(folders),
+            Err(err) => Err(classify_source_error(
+                dir.to_string_lossy().into_owned(),
+                err,
+            )),
         }
-        Ok(folders)
     }
 
     async fn copy(&self, from: &Path, to: &Path) -> Result<u64> {
@@ -217,6 +193,52 @@ impl FileSystem for LocalFileSystem {
             Err(err) => Err(GalleryError::Io(err)),
         }
     }
+}
+
+async fn read_images_in_dir(dir: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut entries = fs::read_dir(dir).await?;
+    let mut images = Vec::new();
+
+    while let Some(entry) = entries.next_entry().await? {
+        let path = entry.path();
+        if path.is_dir() {
+            continue;
+        }
+        if let Some(file_name) = path.file_name().and_then(|s| s.to_str()) {
+            if file_name.starts_with('.') {
+                continue;
+            }
+        }
+        if let Some(ext) = path.extension().and_then(|s| s.to_str()) {
+            if crate::formats::is_scanned_image_extension(ext) {
+                images.push(path);
+            }
+        }
+    }
+    Ok(images)
+}
+
+async fn read_subfolders_in_dir(dir: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut entries = fs::read_dir(dir).await?;
+    let mut folders = Vec::new();
+
+    while let Some(entry) = entries.next_entry().await? {
+        // `file_type` does not follow symlinks, so a link to a directory
+        // is not reported as a directory. That stops a link back to a
+        // parent from being walked forever.
+        let file_type = match entry.file_type().await {
+            Ok(file_type) => file_type,
+            Err(_) => continue,
+        };
+        if !file_type.is_dir() {
+            continue;
+        }
+        if entry.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
+        folders.push(entry.path());
+    }
+    Ok(folders)
 }
 
 /// Move `from` to `to` without replacing an existing file.
@@ -469,6 +491,27 @@ mod tests {
 
     fn is_already_exists(err: &GalleryError) -> bool {
         matches!(err, GalleryError::Io(err) if err.kind() == ErrorKind::AlreadyExists)
+    }
+
+    #[tokio::test]
+    async fn missing_root_surfaces_source_unavailable() {
+        let dir = tempdir().unwrap();
+        let missing = dir.path().join("unplugged-source");
+        let fs = LocalFileSystem;
+
+        match fs.list_images_in_dir(&missing).await.unwrap_err() {
+            GalleryError::SourceUnavailable { path, .. } => {
+                assert_eq!(path, missing.to_string_lossy().into_owned());
+            }
+            other => panic!("expected SourceUnavailable, got {other:?}"),
+        }
+
+        match fs.list_subfolders(&missing).await.unwrap_err() {
+            GalleryError::SourceUnavailable { path, .. } => {
+                assert_eq!(path, missing.to_string_lossy().into_owned());
+            }
+            other => panic!("expected SourceUnavailable, got {other:?}"),
+        }
     }
 
     #[test]
