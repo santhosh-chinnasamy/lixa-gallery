@@ -9,6 +9,7 @@
   } from '$lib/components/ui/dialog';
   import { Switch } from '$lib/components/ui/switch';
   import { Label } from '$lib/components/ui/label';
+  import { open as openDirectoryPicker } from '@tauri-apps/plugin-dialog';
   import Download from '@lucide/svelte/icons/download';
   import FolderOutput from '@lucide/svelte/icons/folder-output';
   import Copy from '@lucide/svelte/icons/copy';
@@ -20,7 +21,13 @@
     ExportPreset,
     FavouriteFolderGroup,
   } from '../../types/photo';
-  import type { ExportRequestOptions } from '$lib/exportOptions';
+  import {
+    fetchDiskFreeSpace,
+    normalizeDiskSpaceLabel,
+    pickFreeSpaceProbePath,
+    type DiskSpaceInfo,
+    type ExportRequestOptions,
+  } from '$lib/exportOptions';
   import { t, tp, type MessageKey } from '$lib/i18n';
 
   let {
@@ -49,6 +56,10 @@
   let clearFlagAfterMove = $state(false);
   let confirmingMove = $state(false);
   let selectedFolderPaths = $state<Set<string>>(new Set());
+  let customDestinationPath = $state<string | null>(null);
+  let freeSpaceInfo = $state<DiskSpaceInfo | null>(null);
+  let freeSpaceLoading = $state(false);
+  let freeSpaceRequestId = 0;
 
   const presetOptions: { value: ExportPreset; label: MessageKey }[] = [
     {
@@ -73,6 +84,7 @@
     if (open !== previousOpen) {
       previousOpen = open;
       confirmingMove = false;
+      customDestinationPath = null;
     }
     if (open) {
       if (
@@ -109,6 +121,43 @@
       .flatMap((g) => g.photos.map((p) => p.path));
   });
 
+  const probePath = $derived(
+    pickFreeSpaceProbePath(
+      currentFolderPath,
+      folderGroups,
+      customDestinationPath,
+    ),
+  );
+
+  const freeSpaceLabel = $derived(normalizeDiskSpaceLabel(freeSpaceInfo));
+
+  const freeSpaceHint = $derived.by(() => {
+    const queried = freeSpaceInfo?.queried_path?.trim();
+    if (queried) return queried;
+    return probePath ?? '';
+  });
+
+  // Probe free space when the modal opens and whenever the probe path
+  // changes. The request id drops stale responses so a slow earlier check
+  // never overwrites a newer one.
+  $effect(() => {
+    const path = probePath;
+    if (!open || !path) {
+      freeSpaceRequestId += 1;
+      freeSpaceInfo = null;
+      freeSpaceLoading = false;
+      return;
+    }
+    const requestId = ++freeSpaceRequestId;
+    freeSpaceLoading = true;
+    freeSpaceInfo = null;
+    void fetchDiskFreeSpace(path).then((info) => {
+      if (requestId !== freeSpaceRequestId) return;
+      freeSpaceInfo = info;
+      freeSpaceLoading = false;
+    });
+  });
+
   function toggleFolder(path: string) {
     const next = new Set(selectedFolderPaths);
     if (next.has(path)) {
@@ -117,6 +166,19 @@
       next.add(path);
     }
     selectedFolderPaths = next;
+  }
+
+  // Probe-only: the export destination is still chosen on Copy/Move.
+  async function handleCheckDestination() {
+    try {
+      const selected = await openDirectoryPicker({ directory: true });
+      const picked = Array.isArray(selected) ? selected[0] : selected;
+      if (typeof picked === 'string' && picked.trim()) {
+        customDestinationPath = picked.trim();
+      }
+    } catch {
+      // Ignore picker failures: checking space never blocks exporting.
+    }
   }
 
   function handleCopyClick() {
@@ -360,6 +422,45 @@
               aria-label={t('export.clearFlagAfterMove')}
               onCheckedChange={(v) => (clearFlagAfterMove = v)}
             />
+          </div>
+
+          <div
+            class="flex items-center justify-between gap-2 border-t border-border pt-3"
+          >
+            <div class="min-w-0 flex-1">
+              {#if freeSpaceLoading}
+                <p
+                  class="truncate text-xs tabular-nums text-muted-foreground"
+                  role="status"
+                >
+                  {t('export.freeSpaceChecking')}
+                </p>
+              {:else if freeSpaceLabel}
+                <p
+                  class="truncate text-xs tabular-nums text-foreground"
+                  role="status"
+                  title={freeSpaceHint || undefined}
+                >
+                  <span class="font-medium">
+                    {t('export.freeSpace', { label: freeSpaceLabel })}
+                  </span>
+                  {#if freeSpaceHint}
+                    <span class="text-muted-foreground">
+                      · {freeSpaceHint}
+                    </span>
+                  {/if}
+                </p>
+              {/if}
+            </div>
+            <Button
+              variant="ghost"
+              size="sm"
+              class="min-h-9 shrink-0 text-xs"
+              onclick={handleCheckDestination}
+            >
+              <Folder class="h-4 w-4" />
+              {t('export.checkDestination')}
+            </Button>
           </div>
         </div>
 

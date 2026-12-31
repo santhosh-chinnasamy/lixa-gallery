@@ -1,3 +1,4 @@
+import { invoke } from '@tauri-apps/api/core';
 import type {
   ExportFileType,
   ExportPreset,
@@ -105,6 +106,62 @@ export function formatDecimalGb(bytes: number): string {
   }
   const wholeGb = Math.floor((bytes + 500_000_000) / 1_000_000_000);
   return `${wholeGb} GB`;
+}
+
+/**
+ * Pick the path whose volume's free space to probe before exporting: an
+ * explicit custom path first, then the current folder, then the first
+ * folder group. Blank values fall through; `null` when nothing can be probed.
+ */
+export function pickFreeSpaceProbePath(
+  currentFolderPath: string | null | undefined,
+  folderGroups: readonly { folder_path: string }[],
+  customPath?: string | null,
+): string | null {
+  const custom = customPath?.trim();
+  if (custom) return custom;
+  const current = currentFolderPath?.trim();
+  if (current) return current;
+  const first = folderGroups?.[0]?.folder_path?.trim();
+  return first ? first : null;
+}
+
+/**
+ * Display label for a disk-space result: the backend GB label when present,
+ * otherwise the decimal-GB formatting of `available_bytes`. Missing info or
+ * an invalid/negative byte count yields `null` so callers omit the readout.
+ */
+export function normalizeDiskSpaceLabel(
+  info: DiskSpaceInfo | null | undefined,
+): string | null {
+  if (
+    !info ||
+    !Number.isFinite(info.available_bytes) ||
+    info.available_bytes < 0
+  ) {
+    return null;
+  }
+  const label =
+    typeof info.available_gb_label === 'string'
+      ? info.available_gb_label.trim()
+      : '';
+  if (label) return label;
+  return formatDecimalGb(info.available_bytes);
+}
+
+/**
+ * Probe the free space on the volume containing `path`. Best effort only:
+ * resolves to `null` on any IPC error so a failed lookup never blocks or
+ * breaks exporting.
+ */
+export async function fetchDiskFreeSpace(
+  path: string,
+): Promise<DiskSpaceInfo | null> {
+  try {
+    return await invoke<DiskSpaceInfo>('get_disk_free_space', { path });
+  } catch {
+    return null;
+  }
 }
 
 /** Non-zero per-kind counts from a report, in raw/jpeg/heic/other order. */

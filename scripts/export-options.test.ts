@@ -4,6 +4,8 @@ import {
   byFolderEntries,
   fileKindBreakdown,
   formatDecimalGb,
+  normalizeDiskSpaceLabel,
+  pickFreeSpaceProbePath,
   presetPreservesFolderStructure,
   resolveExportOptions,
 } from '../src/lib/exportOptions.ts';
@@ -64,6 +66,116 @@ test('formatDecimalGb mirrors backend decimal-GB formatting', () => {
   assert.equal(formatDecimalGb(100_000_000_000), '100 GB');
   assert.equal(formatDecimalGb(256_400_000_000), '256 GB');
   assert.equal(formatDecimalGb(1_500_000_000_000), '1500 GB');
+});
+
+test('pickFreeSpaceProbePath prefers custom, then current, then first folder', () => {
+  const groups = [{ folder_path: '/one' }, { folder_path: '/two' }];
+  assert.equal(
+    pickFreeSpaceProbePath('/current', groups, '/custom'),
+    '/custom',
+  );
+  assert.equal(pickFreeSpaceProbePath('/current', groups), '/current');
+  assert.equal(pickFreeSpaceProbePath('/current', groups, null), '/current');
+  assert.equal(
+    pickFreeSpaceProbePath('/current', groups, undefined),
+    '/current',
+  );
+  assert.equal(pickFreeSpaceProbePath(null, groups), '/one');
+  assert.equal(pickFreeSpaceProbePath(undefined, groups), '/one');
+  assert.equal(pickFreeSpaceProbePath(null, []), null);
+  assert.equal(pickFreeSpaceProbePath(undefined, []), null);
+});
+
+test('pickFreeSpaceProbePath skips blank paths', () => {
+  const groups = [{ folder_path: '/one' }];
+  assert.equal(pickFreeSpaceProbePath('/current', groups, ''), '/current');
+  assert.equal(pickFreeSpaceProbePath('/current', groups, '   '), '/current');
+  assert.equal(pickFreeSpaceProbePath('  ', groups, ''), '/one');
+  assert.equal(pickFreeSpaceProbePath(null, [{ folder_path: '  ' }]), null);
+  assert.equal(pickFreeSpaceProbePath(null, []), null);
+});
+
+test('normalizeDiskSpaceLabel prefers the backend GB label', () => {
+  assert.equal(
+    normalizeDiskSpaceLabel({
+      available_bytes: 128_400_000_000,
+      total_bytes: 500_000_000_000,
+      queried_path: '/photos',
+      available_gb_label: '128.4 GB',
+    }),
+    '128.4 GB',
+  );
+  assert.equal(
+    normalizeDiskSpaceLabel({
+      available_bytes: 128_400_000_000,
+      total_bytes: 500_000_000_000,
+      queried_path: '/photos',
+      available_gb_label: '  128.4 GB  ',
+    }),
+    '128.4 GB',
+  );
+});
+
+test('normalizeDiskSpaceLabel formats bytes when the label is blank', () => {
+  assert.equal(
+    normalizeDiskSpaceLabel({
+      available_bytes: 12_340_000_000,
+      total_bytes: 500_000_000_000,
+      queried_path: '/photos',
+      available_gb_label: '',
+    }),
+    '12.3 GB',
+  );
+  assert.equal(
+    normalizeDiskSpaceLabel({
+      available_bytes: 12_340_000_000,
+      total_bytes: 500_000_000_000,
+      queried_path: '/photos',
+      available_gb_label: '   ',
+    }),
+    '12.3 GB',
+  );
+  assert.equal(
+    normalizeDiskSpaceLabel({
+      available_bytes: 0,
+      total_bytes: 500_000_000_000,
+      queried_path: '/photos',
+      available_gb_label: '',
+    }),
+    '0.0 GB',
+  );
+});
+
+test('normalizeDiskSpaceLabel returns null for missing or invalid info', () => {
+  assert.equal(normalizeDiskSpaceLabel(null), null);
+  assert.equal(normalizeDiskSpaceLabel(undefined), null);
+  assert.equal(
+    normalizeDiskSpaceLabel({
+      available_bytes: -1,
+      total_bytes: 500_000_000_000,
+      queried_path: '/photos',
+      available_gb_label: '',
+    }),
+    null,
+  );
+  assert.equal(
+    normalizeDiskSpaceLabel({
+      available_bytes: Number.NaN,
+      total_bytes: 500_000_000_000,
+      queried_path: '/photos',
+      available_gb_label: '',
+    }),
+    null,
+  );
+  assert.equal(
+    normalizeDiskSpaceLabel({
+      available_bytes: Number.POSITIVE_INFINITY,
+      total_bytes: 500_000_000_000,
+      queried_path: '/photos',
+      available_gb_label: '',
+    }),
+    null,
+  );
 });
 
 test('fileKindBreakdown only includes non-zero kinds in a stable order', () => {
