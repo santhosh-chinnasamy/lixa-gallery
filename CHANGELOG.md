@@ -1,5 +1,43 @@
 # Changelog
 
+## [0.9.0](https://github.com/santhosh-chinnasamy/lixa-gallery/compare/lixa-gallery-v0.8.0...lixa-gallery-v0.9.0) (2026-12-31)
+
+
+### Features
+
+* **chrome:** lower min window to 480x700 and isolate drag spacers ([#154](https://github.com/santhosh-chinnasamy/lixa-gallery/issues/154)) ([275fc3b](https://github.com/santhosh-chinnasamy/lixa-gallery/commit/275fc3b0f8267b998de6480df33a6691cf9dda7f))
+* **design:** add Hybrid --lx-* tokens, local Inter, and dark/fit defaults ([#154](https://github.com/santhosh-chinnasamy/lixa-gallery/issues/154)) ([267e21b](https://github.com/santhosh-chinnasamy/lixa-gallery/commit/267e21b1626f5bd9a2f3db6ad5a3c0e5eb4f47f0))
+* **design:** migrate ImageCard and Filename to Hybrid tokens ([#154](https://github.com/santhosh-chinnasamy/lixa-gallery/issues/154)) ([3035902](https://github.com/santhosh-chinnasamy/lixa-gallery/commit/303590275a08d0b6c6bae0261a2416f891353cb1))
+* **design:** migrate viewer, slideshow, and control bar to Hybrid tokens ([#154](https://github.com/santhosh-chinnasamy/lixa-gallery/issues/154)) ([9c21818](https://github.com/santhosh-chinnasamy/lixa-gallery/commit/9c2181890371370f3b07a021b110de254aab122b))
+* **devenv:** add commitlint git-hooks mirroring .husky ([a026d7e](https://github.com/santhosh-chinnasamy/lixa-gallery/commit/a026d7e74b68130af87a0b1c5f7ef4aae92fb500))
+* **disk:** add cross-platform get_disk_free_space command via fs2 ([#156](https://github.com/santhosh-chinnasamy/lixa-gallery/issues/156)) ([f15f2b0](https://github.com/santhosh-chinnasamy/lixa-gallery/commit/f15f2b037f9d1ed33a4e563415d49fe88db7dd52))
+* **export:** add presets, full relative paths, and move relocation ([#157](https://github.com/santhosh-chinnasamy/lixa-gallery/issues/157)) ([c958170](https://github.com/santhosh-chinnasamy/lixa-gallery/commit/c9581700d62cb3e703e87e27f478d40fe01b524b))
+* **export:** wire presets, file type, move confirm, and disk space ([6ae143e](https://github.com/santhosh-chinnasamy/lixa-gallery/commit/6ae143e2df0259a0dc451524687333f6c446e229)), closes [#157](https://github.com/santhosh-chinnasamy/lixa-gallery/issues/157)
+* **fs:** classify source disconnects and add transient retry ([#158](https://github.com/santhosh-chinnasamy/lixa-gallery/issues/158)) ([8a1f72d](https://github.com/santhosh-chinnasamy/lixa-gallery/commit/8a1f72d99ba9e5904be4ecff1dffe09f88001559))
+* **gallery:** add folder_stats table and sidecar_size persistence ([#155](https://github.com/santhosh-chinnasamy/lixa-gallery/issues/155)) ([dfee6af](https://github.com/santhosh-chinnasamy/lixa-gallery/commit/dfee6af99294f12410425803a0428302c1329da5))
+* **gallery:** show unreadable files in UI and diagnostics ([#140](https://github.com/santhosh-chinnasamy/lixa-gallery/issues/140)) ([81badf0](https://github.com/santhosh-chinnasamy/lixa-gallery/commit/81badf05dd714bf72c9fd51ff67e5a18b59ce68f))
+* **grouping:** add burst, bracket, duplicate grouping and compare views ([d200241](https://github.com/santhosh-chinnasamy/lixa-gallery/commit/d2002416d51742270e7d973c3e834ebe51c95548))
+* **grouping:** add zero-ML dHash backend and photo_hashes migration ([99eec9f](https://github.com/santhosh-chinnasamy/lixa-gallery/commit/99eec9f8aab7e5e9579f64d29eafe531dbc49a0d))
+* **marks:** add photo_marks table and IPC commands ([#91](https://github.com/santhosh-chinnasamy/lixa-gallery/issues/91)) ([192eef4](https://github.com/santhosh-chinnasamy/lixa-gallery/commit/192eef4476dbfc52464e6dfb94027795c583f068))
+* **marks:** add ratings, colour labels, shortcuts, and filters ([#91](https://github.com/santhosh-chinnasamy/lixa-gallery/issues/91)) ([5406bc2](https://github.com/santhosh-chinnasamy/lixa-gallery/commit/5406bc2e6d7b03dffa0c077adead9ccbb753d46a))
+* **media:** add unified loopback streaming media server phase 1 ([#181](https://github.com/santhosh-chinnasamy/lixa-gallery/issues/181)) ([1796b6b](https://github.com/santhosh-chinnasamy/lixa-gallery/commit/1796b6b4f23c1b66e2a7e6b12e754876a002e708))
+* **media:** switch frontend media URLs to loopback streaming server ([#181](https://github.com/santhosh-chinnasamy/lixa-gallery/issues/181)) ([a1cdb16](https://github.com/santhosh-chinnasamy/lixa-gallery/commit/a1cdb1642b63733795606a2fb32fe49347a4d01a))
+* **rejects:** add recoverable Move Rejects backend ([#96](https://github.com/santhosh-chinnasamy/lixa-gallery/issues/96)) ([fd37923](https://github.com/santhosh-chinnasamy/lixa-gallery/commit/fd379236dce3ececd33a362fa4eac40e17e7685d))
+* **ui:** add SourceUnavailable banner, toast clearance, and hook guard ([ecf7734](https://github.com/santhosh-chinnasamy/lixa-gallery/commit/ecf7734be0a6640a1faa550e2c3dab5ca89f2a61)), closes [#167](https://github.com/santhosh-chinnasamy/lixa-gallery/issues/167)
+* **xmp:** add sidecar settings UI and auto-sync on mark writes ([#90](https://github.com/santhosh-chinnasamy/lixa-gallery/issues/90)) ([31b81ba](https://github.com/santhosh-chinnasamy/lixa-gallery/commit/31b81ba2a19a12b23c2af5c11f0add7b97f8d905))
+* **xmp:** add XmpService and round-trip IPC commands ([#90](https://github.com/santhosh-chinnasamy/lixa-gallery/issues/90)) ([2c3ec72](https://github.com/santhosh-chinnasamy/lixa-gallery/commit/2c3ec7292b9b453719d173a5455cd1a4b20dd379))
+
+
+### Bug Fixes
+
+* **copy:** clear remaining banned-vocabulary baseline entries ([#153](https://github.com/santhosh-chinnasamy/lixa-gallery/issues/153)) ([1130c46](https://github.com/santhosh-chinnasamy/lixa-gallery/commit/1130c46bb49ef347562587d56ab12295839b18b0))
+* **gallery:** persist and emit unreadable_reason for corrupt files ([#140](https://github.com/santhosh-chinnasamy/lixa-gallery/issues/140)) ([985e0da](https://github.com/santhosh-chinnasamy/lixa-gallery/commit/985e0da8807a03bf5e5777ca098b5e2e3f2c6ce7))
+* **grid:** prevent active card ring clipping and row overlap ([3858f25](https://github.com/santhosh-chinnasamy/lixa-gallery/commit/3858f255092749e9e2b93af4245e0a8627fec12e))
+* **modal:** move slideshow into overflow menu ([#129](https://github.com/santhosh-chinnasamy/lixa-gallery/issues/129)) ([2897f6f](https://github.com/santhosh-chinnasamy/lixa-gallery/commit/2897f6fc57e27f3e629e20c78a028078214b3063))
+* **security:** tighten assetProtocol scope and validate thumbnail paths ([#152](https://github.com/santhosh-chinnasamy/lixa-gallery/issues/152)) ([f52fa5f](https://github.com/santhosh-chinnasamy/lixa-gallery/commit/f52fa5f5fca480bf06ee54de5b9e9f3478d30c85))
+* **ui:** harden disconnect, unreadable counts, clear modal, and chrome ([2e2f8d7](https://github.com/santhosh-chinnasamy/lixa-gallery/commit/2e2f8d7de7d2c3ead53e99858e900fc3fda732c3))
+* **ui:** offset slideshow badge below header and meet sidebar border contrast ([5fc4ccd](https://github.com/santhosh-chinnasamy/lixa-gallery/commit/5fc4ccd256cecbfa4ee196ce8c494a566ab68811))
+
 ## [0.8.0](https://github.com/santhosh-chinnasamy/lixa-gallery/compare/lixa-gallery-v0.7.5...lixa-gallery-v0.8.0) (2026-12-29)
 
 
