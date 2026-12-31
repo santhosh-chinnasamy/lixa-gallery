@@ -120,11 +120,7 @@
                   </span>
                 </span>
                 <span class="flex shrink-0 items-center gap-1.5 pt-0.5 text-xs">
-                  {#if offline}
-                    <span class="text-muted-foreground">
-                      {t('home.offline')}
-                    </span>
-                  {:else if session}
+                  {#if !offline && session}
                     <span class="font-medium text-foreground">
                       {t('home.resume')}
                     </span>
