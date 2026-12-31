@@ -4,7 +4,8 @@
   import CompareOverlay from './CompareOverlay.svelte';
   import SlideshowModal from './SlideshowModal.svelte';
   import ControlBar from './ControlBar.svelte';
-  import type { PhotoMetadata } from '../types/photo';
+  import MoveRejectsModal from './modals/MoveRejectsModal.svelte';
+  import type { MoveRejectsReport, PhotoMetadata } from '../types/photo';
   import type { CullAction } from '../lib/cull';
   import {
     projectPhotoOrder,
@@ -47,7 +48,7 @@
     type PhotoGroup,
   } from '$lib/photoGroups';
   import { initialCompareSelection, type CompareMode } from '$lib/compareModel';
-  import { loadSubfolder } from './common/ImageOperations';
+  import { loadPath, loadSubfolder } from './common/ImageOperations';
   import FolderIcon from '@lucide/svelte/icons/folder';
   import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
   import {
@@ -79,6 +80,7 @@
 
   let selectedImage = $state<PhotoMetadata | null>(null);
   let isSlideshowOpen = $state(false);
+  let showMoveRejectsModal = $state(false);
   let galleryContainer = $state<HTMLElement | null>(null);
   /** Stable grid width; ignore transient 0/tiny values that unmount the virtual row. */
   let containerWidth = $state(0);
@@ -404,6 +406,15 @@
     focusCard = true;
   };
 
+  // Rejected files moved on disk: reload cull flags (the backend relocates
+  // them to the new paths) and rescan the open folder so moved photos leave
+  // the grid. loadPath keeps the current folder, filter, and grouping state.
+  async function handleMoveRejectsCompleted(_report: MoveRejectsReport) {
+    await cullFlags.initialize();
+    const folder = get(currentFolder);
+    if (folder) await loadPath(folder, true, true);
+  }
+
   function moveTo(index: number) {
     if (displayedPhotos.length === 0) return;
     const next = Math.max(0, Math.min(displayedPhotos.length - 1, index));
@@ -445,6 +456,7 @@
     if (compareOpen) return;
     if (isTextEntry(event.target)) return;
     if (get(shortcutHelpOpen)) return;
+    if (showMoveRejectsModal) return;
     if (selectedImage || isSlideshowOpen) return;
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     if (displayedPhotos.length === 0) return;
@@ -833,6 +845,8 @@
       canStartSlideshow={displayedPhotos.length > 0}
       photoCount={photoList.length}
       {pickedCount}
+      onMoveRejects={() => (showMoveRejectsModal = true)}
+      {rejectedCount}
     />
   {/if}
   <main
@@ -979,6 +993,13 @@
   photos={displayedPhotos}
   startIndex={activeIndex}
   onClose={() => (isSlideshowOpen = false)}
+/>
+
+<MoveRejectsModal
+  bind:open={showMoveRejectsModal}
+  folderRoot={$currentFolder ?? ''}
+  onCompleted={handleMoveRejectsCompleted}
+  onClose={() => (showMoveRejectsModal = false)}
 />
 
 <style>

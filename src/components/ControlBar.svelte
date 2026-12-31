@@ -8,6 +8,7 @@
   import ArrowUp from '@lucide/svelte/icons/arrow-up';
   import ArrowDown from '@lucide/svelte/icons/arrow-down';
   import FolderOpen from '@lucide/svelte/icons/folder-open';
+  import FolderOutput from '@lucide/svelte/icons/folder-output';
   import MoreHorizontal from '@lucide/svelte/icons/more-horizontal';
   import { Button } from '$lib/components/ui/button';
   import Breadcrumbs from './Breadcrumbs.svelte';
@@ -37,11 +38,15 @@
     canStartSlideshow = false,
     photoCount = 0,
     pickedCount = 0,
+    onMoveRejects,
+    rejectedCount = 0,
   }: {
     onStartSlideshow?: () => void;
     canStartSlideshow?: boolean;
     photoCount?: number;
     pickedCount?: number;
+    onMoveRejects?: () => void;
+    rejectedCount?: number;
   } = $props();
 
   const filterOptions: { value: CullFilter; label: string }[] = [
@@ -223,6 +228,28 @@
               <span class="text-[11px] tabular-nums text-muted-foreground"
                 >S</span
               >
+            </button>
+          {/if}
+
+          {#if onMoveRejects}
+            <button
+              type="button"
+              class="flex min-h-9 w-full items-center gap-2 rounded-md border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--wb-accent)] enabled:hover:bg-muted/60 disabled:cursor-not-allowed disabled:opacity-50"
+              disabled={rejectedCount === 0}
+              aria-label={t('rejects.title')}
+              title={t('rejects.title')}
+              onclick={() => {
+                showViewOptions = false;
+                onMoveRejects?.();
+              }}
+            >
+              <FolderOutput size={13} />
+              <span class="flex-1 text-left">{t('rejects.title')}</span>
+              {#if rejectedCount > 0}
+                <span class="text-[11px] tabular-nums text-muted-foreground"
+                  >{rejectedCount}</span
+                >
+              {/if}
             </button>
           {/if}
 

@@ -117,3 +117,27 @@ export interface ExportReport {
   other_count?: number;
   by_folder?: Record<string, number>;
 }
+
+/** Where rejected photos go. Matches Rust `RejectDestination` (`snake_case`). */
+export type RejectDestination = 'rejected_subfolder' | 'os_trash';
+
+/** Dry-run summary returned by `estimate_move_rejects`. */
+export interface MoveRejectsEstimate {
+  reject_count: number;
+  file_count: number;
+  total_bytes: number;
+  destination_path: string;
+  folder_root: string;
+}
+
+/** Outcome returned by `move_rejects`. Counts are per file. */
+export interface MoveRejectsReport {
+  moved: number;
+  renamed: number;
+  skipped: number;
+  failed: number;
+  failures: ExportFailure[];
+  total: number;
+  destination_path: string;
+  by_folder: Record<string, number>;
+}
