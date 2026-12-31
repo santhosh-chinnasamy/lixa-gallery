@@ -5,7 +5,7 @@ use gallery_core::fs::FileSystem;
 use gallery_core::image::ImageProcessor;
 use gallery_core::models::{
     classify_source_error, is_source_unavailable_io, FileMetadata, FolderNode, FolderScanResult,
-    FolderStats, GalleryError, LoadingMode, PhotoMetadata, Result,
+    FolderStats, GalleryError, LoadingMode, PhotoMetadata, RecentFolderSummary, Result,
 };
 use gallery_core::repos::{CachedPhotoRecord, FolderStatsRepository, PhotoRepository};
 use gallery_core::thumbnail_cache::stored_thumbnail_is_current;
@@ -869,6 +869,73 @@ impl GalleryService {
         Ok(stats)
     }
 
+    /// Cached summaries for the Home recent sessions list.
+    ///
+    /// Deduplicates paths in order and caps the batch at 20. Existence checks
+    /// run on the blocking pool; stats come exclusively from cached
+    /// `folder_stats` rows, with no directory listing or recursive walk.
+    /// Free space is left for the command layer once a folder exists.
+    pub async fn get_recent_folder_summaries(
+        &self,
+        paths: Vec<String>,
+    ) -> Result<Vec<RecentFolderSummary>> {
+        const MAX_RECENT_FOLDERS: usize = 20;
+
+        let mut unique_paths = Vec::with_capacity(paths.len().min(MAX_RECENT_FOLDERS));
+        let mut seen = std::collections::HashSet::new();
+        for path in paths {
+            if unique_paths.len() >= MAX_RECENT_FOLDERS {
+                break;
+            }
+            if seen.insert(path.clone()) {
+                unique_paths.push(path);
+            }
+        }
+
+        if unique_paths.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let paths_for_exists = unique_paths.clone();
+        let exists = tokio::task::spawn_blocking(move || {
+            paths_for_exists
+                .iter()
+                .map(|path| Path::new(path).exists())
+                .collect::<Vec<_>>()
+        })
+        .await
+        .map_err(|err| {
+            log::warn!("Could not check recent folder paths: {err}");
+            GalleryError::Io(std::io::Error::other(err.to_string()))
+        })?;
+
+        let mut summaries = Vec::with_capacity(unique_paths.len());
+        for (path, exists) in unique_paths.into_iter().zip(exists) {
+            let stats = self
+                .folder_stats_repo
+                .get_folder_stats_batch(&path, std::slice::from_ref(&path))
+                .await
+                .unwrap_or_default()
+                .remove(&path);
+            let has_stats = stats.is_some();
+            let stats = stats.unwrap_or_default();
+            summaries.push(RecentFolderSummary {
+                path,
+                exists,
+                has_stats,
+                frame_count: stats.frame_count,
+                file_count: stats.file_count,
+                total_bytes: stats.total_bytes,
+                pair_count: stats.pair_count,
+                heic_count: stats.heic_count,
+                free_space_bytes: None,
+                free_space_label: None,
+            });
+        }
+
+        Ok(summaries)
+    }
+
     /// One directory level. The sidebar asks again when a node is expanded,
     /// so opening a folder does not walk the rest of the tree.
     pub async fn get_folder_tree(&self, root: &str) -> Result<FolderNode> {
@@ -1166,5 +1233,163 @@ mod thumb_ready_tests {
             1,
             2
         ));
+    }
+}
+
+#[cfg(test)]
+mod recent_folder_summary_tests {
+    use super::GalleryService;
+    use crate::tests::fakes::{
+        FakeBenchmarkLogger, FakeEventHub, FakeFileSystem, FakeFolderStatsRepository,
+        FakeImageProcessor, FakePhotoRepository,
+    };
+    use gallery_core::models::FolderStats;
+    use std::path::PathBuf;
+    use std::sync::{Arc, Mutex};
+
+    fn service_with_stats(stats_repo: Arc<FakeFolderStatsRepository>) -> GalleryService {
+        GalleryService::new(
+            Arc::new(FakePhotoRepository {
+                photos: Mutex::new(vec![]),
+            }),
+            stats_repo,
+            Arc::new(FakeImageProcessor),
+            Arc::new(FakeFileSystem {
+                files: Mutex::new(vec![]),
+                copied: Mutex::new(vec![]),
+            }),
+            Arc::new(FakeBenchmarkLogger),
+            tokio::runtime::Handle::current(),
+            Arc::new(FakeEventHub),
+        )
+    }
+
+    fn unique_temp_base(label: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        std::env::temp_dir().join(format!("lixa-{label}-{}-{nanos}", std::process::id()))
+    }
+
+    #[tokio::test]
+    async fn recent_summaries_handle_empty_input() {
+        let service = service_with_stats(Arc::new(FakeFolderStatsRepository::new()));
+        let summaries = service
+            .get_recent_folder_summaries(Vec::new())
+            .await
+            .unwrap();
+        assert!(summaries.is_empty());
+    }
+
+    #[tokio::test]
+    async fn recent_summaries_dedupe_preserve_order_and_cap_at_twenty() {
+        let service = service_with_stats(Arc::new(FakeFolderStatsRepository::new()));
+        let base = unique_temp_base("recent-missing");
+        let path = |index: usize| {
+            base.join(format!("shoot-{index}"))
+                .to_string_lossy()
+                .into_owned()
+        };
+
+        let mut input = vec![path(0), path(0), path(1), path(2), path(1)];
+        for index in 3..26 {
+            input.push(path(index));
+        }
+
+        let summaries = service.get_recent_folder_summaries(input).await.unwrap();
+
+        assert_eq!(summaries.len(), 20);
+        for (index, summary) in summaries.iter().enumerate() {
+            assert_eq!(summary.path, path(index));
+            assert!(!summary.exists);
+            assert!(!summary.has_stats);
+            assert_eq!(summary.free_space_bytes, None);
+            assert_eq!(summary.free_space_label, None);
+        }
+    }
+
+    #[tokio::test]
+    async fn recent_summaries_mark_missing_path_offline_but_keep_cached_stats() {
+        let stats_repo = Arc::new(FakeFolderStatsRepository::new());
+        let base = unique_temp_base("recent-offline");
+        let offline_path = base.join("card").to_string_lossy().into_owned();
+        {
+            let mut rows = stats_repo.rows.lock().unwrap();
+            rows.insert(
+                (offline_path.clone(), offline_path.clone()),
+                FolderStats {
+                    frame_count: 12,
+                    file_count: 15,
+                    total_bytes: 9_000,
+                    pair_count: 3,
+                    heic_count: 1,
+                    updated_at: 42,
+                },
+            );
+        }
+        let service = service_with_stats(stats_repo);
+
+        let summaries = service
+            .get_recent_folder_summaries(vec![offline_path.clone()])
+            .await
+            .unwrap();
+
+        assert_eq!(summaries.len(), 1);
+        let summary = &summaries[0];
+        assert_eq!(summary.path, offline_path);
+        assert!(!summary.exists);
+        assert!(summary.has_stats);
+        assert_eq!(summary.frame_count, 12);
+        assert_eq!(summary.file_count, 15);
+        assert_eq!(summary.total_bytes, 9_000);
+        assert_eq!(summary.pair_count, 3);
+        assert_eq!(summary.heic_count, 1);
+        assert_eq!(summary.free_space_bytes, None);
+        assert_eq!(summary.free_space_label, None);
+    }
+
+    #[tokio::test]
+    async fn recent_summaries_return_cached_stats_for_existing_folder() {
+        let stats_repo = Arc::new(FakeFolderStatsRepository::new());
+        let dir = unique_temp_base("recent-existing");
+        std::fs::create_dir_all(&dir).unwrap();
+        let folder_path = dir.to_string_lossy().into_owned();
+        {
+            let mut rows = stats_repo.rows.lock().unwrap();
+            rows.insert(
+                (folder_path.clone(), folder_path.clone()),
+                FolderStats {
+                    frame_count: 412,
+                    file_count: 520,
+                    total_bytes: 6_400_000_000,
+                    pair_count: 80,
+                    heic_count: 14,
+                    updated_at: 7,
+                },
+            );
+        }
+        let service = service_with_stats(stats_repo);
+
+        let summaries = service
+            .get_recent_folder_summaries(vec![folder_path.clone()])
+            .await
+            .unwrap();
+
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        assert_eq!(summaries.len(), 1);
+        let summary = &summaries[0];
+        assert_eq!(summary.path, folder_path);
+        assert!(summary.exists);
+        assert!(summary.has_stats);
+        assert_eq!(summary.frame_count, 412);
+        assert_eq!(summary.file_count, 520);
+        assert_eq!(summary.total_bytes, 6_400_000_000);
+        assert_eq!(summary.pair_count, 80);
+        assert_eq!(summary.heic_count, 14);
+        // Free space is populated by the command layer, not the service.
+        assert_eq!(summary.free_space_bytes, None);
+        assert_eq!(summary.free_space_label, None);
     }
 }
