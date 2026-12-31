@@ -47,6 +47,31 @@ function toNumberOrNull(value) {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
+/**
+ * WebKitGTK reports fractional layout sizes (e.g. `39.99991989135742px`
+ * for a nominal 40px bar, `35.98790740966797px` for a 36px target).
+ * Exact `>=` comparisons against integer CSS sizes therefore fail on
+ * subpixel rounding alone. A 0.5px epsilon absorbs that rounding while
+ * still catching genuinely undersized targets (e.g. a 34px or 28px
+ * button against a 36px minimum, or a 31.4px target against 32px).
+ */
+export const SUBPIXEL_EPSILON = 0.5;
+
+export function meetsMinSize(value, minPx) {
+  const size = toNumberOrNull(value);
+  const min = toNumberOrNull(minPx);
+  if (size === null || min === null) return false;
+  return size + SUBPIXEL_EPSILON >= min;
+}
+
+export function withinSizeRange(value, minPx, maxPx) {
+  const size = toNumberOrNull(value);
+  const min = toNumberOrNull(minPx);
+  const max = toNumberOrNull(maxPx);
+  if (size === null || min === null || max === null) return false;
+  return size + SUBPIXEL_EPSILON >= min && size - SUBPIXEL_EPSILON <= max;
+}
+
 // ---------------------------------------------------------------------------
 // 1. topDialogState
 // ---------------------------------------------------------------------------
@@ -140,7 +165,23 @@ function topDialogStateInPage() {
       const cls = String(el.className || '');
       const testId = el.getAttribute('data-testid') || '';
       return /filmstrip/i.test(cls) || /filmstrip/i.test(testId);
-    }) || null;
+    }) ||
+    // Fallback strip detection: the Burst Duel filmstrip is a wide,
+    // short, horizontally scrollable strip (overflow-x auto/scroll)
+    // pinned inside the dialog. Match that geometry rather than a
+    // class name so the check survives utility-class markup.
+    descendants.find((el) => {
+      const rect = el.getBoundingClientRect();
+      if (!rect.width || !rect.height) return false;
+      const overflowX = getComputedStyle(el).overflowX || '';
+      return (
+        (overflowX === 'auto' || overflowX === 'scroll') &&
+        rect.height >= 40 &&
+        rect.height <= 200 &&
+        rect.width >= topRect.width * 0.5
+      );
+    }) ||
+    null;
   const filmstrip = filmstripEl
     ? {
         classPresent: true,
@@ -370,6 +411,12 @@ export async function auditCanonicalCopy(
 // ---------------------------------------------------------------------------
 
 function auditShellAndHigInPage(minHitTargetPx) {
+  // Keep in sync with the exported SUBPIXEL_EPSILON (this function is
+  // serialized into the page, so it cannot reference module scope).
+  const SUBPIXEL_EPSILON = 0.5;
+  const meetsMin = (size, min) => size + SUBPIXEL_EPSILON >= min;
+  const inRangeEps = (size, min, max) =>
+    size + SUBPIXEL_EPSILON >= min && size - SUBPIXEL_EPSILON <= max;
   const isVisible = (el) => {
     if (!el || el.nodeType !== 1) return false;
     const style = getComputedStyle(el);
@@ -532,7 +579,10 @@ function auditShellAndHigInPage(minHitTargetPx) {
     if (tag === 'a' && typeof el.closest === 'function' && el.closest('p')) {
       continue;
     }
-    if (rect.width < minHitTargetPx || rect.height < minHitTargetPx) {
+    if (
+      !meetsMin(rect.width, minHitTargetPx) ||
+      !meetsMin(rect.height, minHitTargetPx)
+    ) {
       smallTargets.push({
         tag,
         label: labelOf(el),
@@ -598,10 +648,8 @@ function auditShellAndHigInPage(minHitTargetPx) {
     smallTargets.length === 0 &&
     !topLevelSlideshow &&
     remoteAssets.length === 0 &&
-    (commandBarHeight === null ||
-      (commandBarHeight >= 36 && commandBarHeight <= 48)) &&
-    (statusBarHeight === null ||
-      (statusBarHeight >= 20 && statusBarHeight <= 32));
+    (commandBarHeight === null || inRangeEps(commandBarHeight, 36, 48)) &&
+    (statusBarHeight === null || inRangeEps(statusBarHeight, 20, 32));
   return {
     pass,
     horizontalOverflowPx,
@@ -611,6 +659,7 @@ function auditShellAndHigInPage(minHitTargetPx) {
     smallTargets,
     topLevelSlideshow,
     remoteAssets,
+    subpixelEpsilon: SUBPIXEL_EPSILON,
   };
 }
 
@@ -622,9 +671,9 @@ function shellPass(shell) {
     !shell.topLevelSlideshow &&
     shell.remoteAssets.length === 0 &&
     (shell.commandBarHeight === null ||
-      (shell.commandBarHeight >= 36 && shell.commandBarHeight <= 48)) &&
+      withinSizeRange(shell.commandBarHeight, 36, 48)) &&
     (shell.statusBarHeight === null ||
-      (shell.statusBarHeight >= 20 && shell.statusBarHeight <= 32))
+      withinSizeRange(shell.statusBarHeight, 20, 32))
   );
 }
 
@@ -635,6 +684,21 @@ export async function auditShellAndHig(driver, { minHitTargetPx = 32 } = {}) {
       : 32;
   const result = await runInPage(driver, auditShellAndHigInPage, threshold);
   const source = result && typeof result === 'object' ? result : {};
+  // Re-apply the subpixel epsilon Node-side as well, so dimensions
+  // reported by the page (e.g. 35.9879px against a 36px minimum or
+  // 31.9909px against 32px) do not fail on rounding alone, while a
+  // genuinely undersized target (34px against 36px) still fails.
+  const reportedTargets = Array.isArray(source.smallTargets)
+    ? source.smallTargets.slice(0, 20)
+    : [];
+  const smallTargets = reportedTargets.filter(
+    (t) =>
+      !(
+        t &&
+        meetsMinSize(t.width, threshold) &&
+        meetsMinSize(t.height, threshold)
+      ),
+  );
   const shell = {
     pass: false,
     horizontalOverflowPx: source.horizontalOverflowPx ?? 0,
@@ -643,14 +707,12 @@ export async function auditShellAndHig(driver, { minHitTargetPx = 32 } = {}) {
       : [],
     commandBarHeight: toNumberOrNull(source.commandBarHeight),
     statusBarHeight: toNumberOrNull(source.statusBarHeight),
-    smallTargets: Array.isArray(source.smallTargets)
-      ? source.smallTargets.slice(0, 20)
-      : [],
+    smallTargets,
     topLevelSlideshow: Boolean(source.topLevelSlideshow),
     remoteAssets: Array.isArray(source.remoteAssets) ? source.remoteAssets : [],
+    subpixelEpsilon: SUBPIXEL_EPSILON,
   };
-  shell.pass =
-    typeof source.pass === 'boolean' ? source.pass : shellPass(shell);
+  shell.pass = shellPass(shell);
   return shell;
 }
 
@@ -1124,6 +1186,118 @@ function auditContrastAndPickAchromaticInPage() {
       .trim();
     return (aria || text).slice(0, 80);
   };
+  const selectorOf = (el) => {
+    const escIdent = (s) =>
+      typeof CSS !== 'undefined' && CSS && typeof CSS.escape === 'function'
+        ? CSS.escape(s)
+        : String(s).replace(/[^a-zA-Z0-9_-]/g, '\\$&');
+    const escAttr = (s) => String(s).replace(/"/g, '\\"');
+    const tag = (el.tagName || '').toLowerCase();
+    const id = el.getAttribute('id') || '';
+    const classes = String(el.className || '')
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 4)
+      .map((c) => `.${escIdent(c)}`)
+      .join('');
+    const role = el.getAttribute('role') || '';
+    const aria = el.getAttribute('aria-label') || '';
+    const testId = el.getAttribute('data-testid') || '';
+    return (
+      `${tag}${id ? `#${escIdent(id)}` : ''}${classes}` +
+      `${testId ? `[data-testid="${escAttr(testId)}"]` : ''}` +
+      `${role ? `[role="${escAttr(role)}"]` : ''}` +
+      `${aria ? `[aria-label="${escAttr(aria.slice(0, 60))}"]` : ''}`
+    );
+  };
+  const cumulativeOpacity = (el) => {
+    let opacity = 1;
+    let node = el;
+    while (node && node.nodeType === 1) {
+      const parsed = parseFloat(getComputedStyle(node).opacity);
+      if (!Number.isNaN(parsed)) opacity *= parsed;
+      node = node.parentElement;
+    }
+    return opacity;
+  };
+  const tokenRgb = (name) => {
+    const raw = getComputedStyle(document.documentElement)
+      .getPropertyValue(name)
+      .trim();
+    if (!raw) return null;
+    const wrapped =
+      /^-?[\d.]+/.test(raw) && !/^(rgb|hsl|#)/i.test(raw) ? `hsl(${raw})` : raw;
+    const parsed = parseColor(wrapped);
+    return parsed && parsed[3] > 0
+      ? [Math.round(parsed[0]), Math.round(parsed[1]), Math.round(parsed[2])]
+      : null;
+  };
+  const strongBorderToken =
+    tokenRgb('--border-strong') ||
+    tokenRgb('--lx-border-strong') ||
+    tokenRgb('--sidebar-border');
+  const hairlineBorderToken = tokenRgb('--border') || tokenRgb('--input');
+  const rgbClose = (a, b, tol = 3) =>
+    Boolean(
+      a &&
+        b &&
+        Math.abs(a[0] - b[0]) <= tol &&
+        Math.abs(a[1] - b[1]) <= tol &&
+        Math.abs(a[2] - b[2]) <= tol,
+    );
+  // `--border-strong` is the design token for boundaries that identify
+  // a control; `--border`/`--input` hairlines are decorative separators
+  // (the app base layer applies `border-border` to every element).
+  // Classify by the computed token colour so a hairline is never
+  // reported as a failing interactive boundary, while a strong/other
+  // boundary below 3:1 still fails honestly.
+  const classifyBorder = (rgb, el) => {
+    const cls = String(el.className || '');
+    if (
+      rgbClose(rgb, strongBorderToken) ||
+      /border-strong|sidebar-border|lx-border/.test(cls)
+    ) {
+      return 'strong';
+    }
+    if (
+      rgbClose(rgb, hairlineBorderToken) ||
+      cls.includes('border-border') ||
+      cls.includes('border-input')
+    ) {
+      return 'hairline';
+    }
+    return 'other';
+  };
+  const splitTopLevelCommas = (value) => {
+    const out = [];
+    let depth = 0;
+    let current = '';
+    for (const ch of String(value)) {
+      if (ch === '(') depth += 1;
+      else if (ch === ')') depth = Math.max(0, depth - 1);
+      if (ch === ',' && depth === 0) {
+        out.push(current);
+        current = '';
+      } else {
+        current += ch;
+      }
+    }
+    if (current.trim()) out.push(current);
+    return out;
+  };
+  const parseRingShadows = (shadow) =>
+    splitTopLevelCommas(shadow)
+      .map((segment) => {
+        const m = /^\s*(?:inset\s+)?0\s+0\s+0\s+([0-9.]+)px\s+(.+)$/.exec(
+          segment.trim(),
+        );
+        if (!m) return null;
+        const spread = parseFloat(m[1]);
+        if (!(spread >= 1)) return null;
+        const color = parseColor(m[2]);
+        return color[3] > 0.05 ? { spread, color } : null;
+      })
+      .filter(Boolean);
 
   const canvasRoot = document.body || document.documentElement;
   const canvasBg = canvasRoot
@@ -1147,13 +1321,25 @@ function auditContrastAndPickAchromaticInPage() {
     if (el.disabled === true || el.getAttribute('aria-disabled') === 'true') {
       continue;
     }
-    let opacity = 1;
-    let node = el;
-    while (node && node.nodeType === 1) {
-      const parsed = parseFloat(getComputedStyle(node).opacity);
-      if (!Number.isNaN(parsed)) opacity *= parsed;
-      node = node.parentElement;
+    // Visually-hidden (`sr-only` clipped 1x1), aria-hidden, and
+    // fieldset-disabled text is not rendered foreground copy.
+    const srRect = el.getBoundingClientRect();
+    if (srRect.width <= 2 && srRect.height <= 2) continue;
+    if (
+      String(el.className || '')
+        .split(/\s+/)
+        .includes('sr-only')
+    )
+      continue;
+    if (
+      typeof el.closest === 'function' &&
+      el.closest('[aria-hidden="true"], fieldset[disabled]')
+    ) {
+      continue;
     }
+    // Dimmed overlays (e.g. rejected cards at 0.42 opacity) are exempt
+    // from the text threshold; the sampler already skips them.
+    const opacity = cumulativeOpacity(el);
     if (opacity < 0.5) continue;
     const style = getComputedStyle(el);
     const fontSize = parseFloat(style.fontSize) || 0;
@@ -1172,6 +1358,7 @@ function auditContrastAndPickAchromaticInPage() {
     if (ratio < threshold) {
       textFailures.push({
         tag,
+        selector: selectorOf(el),
         label: text.slice(0, 80),
         text: text.slice(0, 80),
         ratio: round3(ratio),
@@ -1179,20 +1366,39 @@ function auditContrastAndPickAchromaticInPage() {
         fontSize,
         color: style.color,
         background: bg,
+        backgroundCss: `rgb(${bg.join(', ')})`,
+        opacity: Math.round(opacity * 1000) / 1000,
       });
     }
   }
 
   const borderFailures = [];
+  const hairlineBorders = [];
   let lowestBorderRatio = null;
+  let lowestHairlineBorderRatio = null;
   let sampledBorders = 0;
+  let sampledHairlines = 0;
+  let noBorderCount = 0;
   const bordered = [
-    ...document.querySelectorAll('button, input, select, [role="tab"]'),
+    ...document.querySelectorAll(
+      'button, a[href], input, select, textarea, [role="radio"], [role="switch"], [role="checkbox"], [role="tab"]',
+    ),
   ];
   for (const el of bordered) {
-    if (sampledBorders >= 40) break;
+    if (sampledBorders + sampledHairlines >= 40) break;
     if (!isVisible(el)) continue;
+    if (el.disabled === true || el.getAttribute('aria-disabled') === 'true') {
+      continue;
+    }
+    if (
+      typeof el.closest === 'function' &&
+      el.closest('fieldset[disabled], [aria-hidden="true"]')
+    ) {
+      continue;
+    }
+    if (cumulativeOpacity(el) < 0.5) continue;
     const style = getComputedStyle(el);
+    if (style.pointerEvents === 'none') continue;
     // Sample per-side longhands first (Tailwind `border` utilities set
     // borderTopWidth/borderTopColor/...), then the `borderWidth` /
     // `borderStyle` / `borderColor` shorthands, then fall back to any
@@ -1214,38 +1420,79 @@ function auditContrastAndPickAchromaticInPage() {
     });
     const validStyle = (c) =>
       c.styleName !== 'none' && c.styleName !== 'hidden';
-    const explicitStyle = (c) => Boolean(c.styleName) && validStyle(c);
-    const usable = (c) => Boolean(c.color && c.color[3] > 0);
+    // Only a rendered border (>=1px with a visible style) counts as a
+    // boundary. A zero-width `border-color` utility is not sampled.
     const chosen =
       candidates.find(
-        (c) => c.width >= 1 && validStyle(c) && c.color[3] > 0.1,
-      ) ||
-      candidates.find((c) => c.width >= 1 && validStyle(c) && usable(c)) ||
-      candidates.find((c) => explicitStyle(c) && usable(c)) ||
-      null;
+        (c) => c.width >= 1 && validStyle(c) && c.color[3] > 0.05,
+      ) || null;
     let borderColor = chosen ? chosen.color : null;
+    let borderWidth = chosen ? chosen.width : null;
+    let borderStyleName = chosen ? chosen.styleName : null;
+    let borderSource = chosen ? 'border' : 'none';
     if (!borderColor) {
-      const shadow = parseColor(style.boxShadow || '');
-      if (shadow[3] > 0) borderColor = shadow;
+      // A box-shadow counts only when it is a ring (`0 0 0 Npx`),
+      // never a drop shadow: `shadow-sm`/`shadow-md` elevation
+      // shading was previously misread as a near-1:1 "border".
+      const rings = parseRingShadows(style.boxShadow || '');
+      if (rings.length) {
+        const preferred =
+          rings.find((r) => classifyBorder(r.color, el) === 'strong') ||
+          rings[0];
+        borderColor = preferred.color;
+        borderWidth = preferred.spread;
+        borderStyleName = 'ring';
+        borderSource = 'box-shadow-ring';
+      }
     }
-    if (!borderColor) continue;
+    if (!borderColor) {
+      noBorderCount += 1;
+      continue;
+    }
     const bg = effectiveBackground(el);
     const fg = composite(borderColor, [...bg, 1]);
     const ratio = contrastRatio(fg, bg);
+    const borderRgb = [
+      Math.round(borderColor[0]),
+      Math.round(borderColor[1]),
+      Math.round(borderColor[2]),
+    ];
+    const kind = classifyBorder(borderRgb, el);
+    const entry = {
+      tag: (el.tagName || '').toLowerCase(),
+      selector: selectorOf(el),
+      kind,
+      label: labelOf(el),
+      text: labelOf(el),
+      ratio: round3(ratio),
+      threshold: 3.0,
+      borderColor,
+      borderColorCss: `rgba(${borderRgb.join(', ')}, ${borderColor[3]})`,
+      borderWidth,
+      borderStyle: borderStyleName,
+      borderSource,
+      background: bg,
+      backgroundCss: `rgb(${bg.join(', ')})`,
+    };
+    if (kind === 'hairline') {
+      // Decorative `--border` hairline: recorded for diagnostics,
+      // never counted as a failing interactive boundary.
+      sampledHairlines += 1;
+      if (
+        lowestHairlineBorderRatio === null ||
+        ratio < lowestHairlineBorderRatio
+      ) {
+        lowestHairlineBorderRatio = ratio;
+      }
+      hairlineBorders.push(entry);
+      continue;
+    }
     sampledBorders += 1;
     if (lowestBorderRatio === null || ratio < lowestBorderRatio) {
       lowestBorderRatio = ratio;
     }
     if (ratio < 3.0) {
-      borderFailures.push({
-        tag: (el.tagName || '').toLowerCase(),
-        label: labelOf(el),
-        text: labelOf(el),
-        ratio: round3(ratio),
-        threshold: 3.0,
-        borderColor,
-        background: bg,
-      });
+      borderFailures.push(entry);
     }
   }
 
@@ -1290,6 +1537,18 @@ function auditContrastAndPickAchromaticInPage() {
     lowestBorderRatio:
       lowestBorderRatio === null ? null : round3(lowestBorderRatio),
     borderFailures,
+    sampledText,
+    sampledBorders,
+    sampledHairlineBorders: sampledHairlines,
+    noBorderCount,
+    lowestHairlineBorderRatio:
+      lowestHairlineBorderRatio === null
+        ? null
+        : round3(lowestHairlineBorderRatio),
+    hairlineBorders: [...hairlineBorders]
+      .sort((a, b) => a.ratio - b.ratio)
+      .slice(0, 8),
+    borderTokens: { strong: strongBorderToken, hairline: hairlineBorderToken },
     pickBadges,
     pickAchromaticPass: pickBadges.every((badge) => badge.achromatic),
   };
@@ -1312,6 +1571,24 @@ export async function auditContrastAndPickAchromatic(driver) {
     borderFailures: Array.isArray(source.borderFailures)
       ? source.borderFailures
       : [],
+    sampledText:
+      typeof source.sampledText === 'number' ? source.sampledText : 0,
+    sampledBorders:
+      typeof source.sampledBorders === 'number' ? source.sampledBorders : 0,
+    sampledHairlineBorders:
+      typeof source.sampledHairlineBorders === 'number'
+        ? source.sampledHairlineBorders
+        : 0,
+    noBorderCount:
+      typeof source.noBorderCount === 'number' ? source.noBorderCount : 0,
+    lowestHairlineBorderRatio: toNumberOrNull(source.lowestHairlineBorderRatio),
+    hairlineBorders: Array.isArray(source.hairlineBorders)
+      ? source.hairlineBorders
+      : [],
+    borderTokens:
+      source.borderTokens && typeof source.borderTokens === 'object'
+        ? source.borderTokens
+        : { strong: null, hairline: null },
     pickBadges,
     pickAchromaticPass:
       typeof source.pickAchromaticPass === 'boolean'

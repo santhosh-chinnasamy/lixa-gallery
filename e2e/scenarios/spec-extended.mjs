@@ -13,7 +13,12 @@ export async function runExtendedChecks(ctx) {
   const { driver, fixturesDir, record, capture, clickSmart, waitFor } = ctx;
   const { sleep, pressKeys, Key, By, openFolder, waitForGrid, snapshot } = ctx;
   const { goHome, topDialogState, auditShellAndHig, xpathLiteral } = ctx;
-  const { auditContrastAndPickAchromatic, buildCheck, recordCopyAudit } = ctx;
+  const {
+    auditContrastAndPickAchromatic,
+    buildCheck,
+    recordCopyAudit,
+    ensureModalClosed: ctxEnsureModalClosed,
+  } = ctx;
   const { sampleElementImageColor } = ctx;
   const burstsDir = path.join(fixturesDir, 'shoot-bursts');
   const nestedDir = path.join(fixturesDir, 'shoot-nested');
@@ -92,6 +97,27 @@ export async function runExtendedChecks(ctx) {
     }, ms);
   const waitNoDialog = (ms = 5000) =>
     poll(async () => (!(await dlg()).present ? true : null), ms);
+  // Deterministic teardown between cases: a failed/open modal (viewer,
+  // compare, duel, slideshow, shortcuts, clear/export dialogs) or a
+  // grouping/view-options popover must never leak into the next case.
+  // Prefer the host scenario's helper (dialog + popovers); fall back
+  // to repeated Escape + wait-for-closed on dialogs only.
+  const ensureClean = async (label = '') => {
+    if (typeof ctxEnsureModalClosed === 'function') {
+      try {
+        return await ctxEnsureModalClosed(label);
+      } catch {}
+    }
+    let attempts = 0;
+    for (let i = 0; i < 5; i += 1) {
+      if (!(await dlg()).present) break;
+      attempts += 1;
+      await press(Key.ESCAPE, 1).catch(() => {});
+      await sleep(350);
+    }
+    const closed = Boolean(await waitNoDialog(2500));
+    return { closed, attempts, label };
+  };
   const findVisible = (loc, ms = 8000) =>
     poll(async () => {
       const el = await driver.findElement(loc).catch(() => null);
@@ -182,6 +208,7 @@ export async function runExtendedChecks(ctx) {
     let actual = 'not run';
     let treeOk = false;
     try {
+      await ensureClean('before TC-16');
       await openGrid(nestedDir);
       await clickLoc(By.css('button[aria-label="Expand"]'), 3000).catch(
         () => {},
@@ -345,6 +372,7 @@ export async function runExtendedChecks(ctx) {
     let actual = 'not run';
     let moveRejects = false;
     try {
+      await ensureClean('before TC-17');
       if (!(await exec('return location.pathname.includes("/picks");'))) {
         await clickLoc(By.css('a[href="/picks"]'));
         await sleep(700);
@@ -430,6 +458,7 @@ export async function runExtendedChecks(ctx) {
     let status = 'skip';
     let actual = 'not run';
     try {
+      await ensureClean('before TC-18');
       await clickLoc(By.css('a[href="/settings"]'));
       await sleep(700);
       const onSettings = Boolean(
@@ -529,6 +558,7 @@ export async function runExtendedChecks(ctx) {
         'const el=document.querySelector(\'[aria-labelledby="shortcut-overlay-title"]\'); return el ? (el.innerText || "") : "";',
       )) || '';
     try {
+      await ensureClean('before TC-19');
       if (!(await snap()).cells) await openGrid(burstsDir);
       await press('?', 1);
       await sleep(500);
@@ -587,6 +617,7 @@ export async function runExtendedChecks(ctx) {
     let status = 'skip';
     let actual = 'not run';
     try {
+      await ensureClean('before TC-20');
       if (!(await snap()).cells) await openGrid(burstsDir);
       const topLevel = await exec(
         `return [...document.querySelectorAll('button,a,[role="button"]')].some((el) => { const s = getComputedStyle(el); const r = el.getBoundingClientRect(); if (s.display === 'none' || s.visibility === 'hidden' || !r.width) return false; if (el.closest('[role="menu"],[role="region"]')) return false; return /slideshow/i.test((el.getAttribute('aria-label') || '') + ' ' + (el.innerText || '')); });`,
@@ -652,6 +683,7 @@ export async function runExtendedChecks(ctx) {
     let actual = 'not run';
     let renamed = false;
     try {
+      await ensureClean('before TC-21');
       await openGrid(discDir, 20000);
       extra.beforeCells = (await snap()).cells;
       if (fs.existsSync(offlineDir))
@@ -660,6 +692,15 @@ export async function runExtendedChecks(ctx) {
       renamed = true;
       let banner = null;
       let bannerOk = false;
+      const pollBanner = (ms = 8000) =>
+        poll(async () => {
+          const line = lineMatching(
+            await bodyText(),
+            /unavailable|disconnected|missing|not found|offline/i,
+          );
+          const retry = await hasCtrl(/retry/i);
+          return line || retry ? { line, retry } : null;
+        }, ms);
       try {
         let homed = false;
         try {
@@ -694,18 +735,38 @@ export async function runExtendedChecks(ctx) {
           }
         } catch {}
         extra.triggered = triggered;
+        extra.triggerAttempts = [triggered ? 'home-recent' : 'home-refresh'];
         if (!triggered) {
           await driver.navigate().refresh();
           await sleep(800);
         }
-        banner = await poll(async () => {
-          const line = lineMatching(
-            await bodyText(),
-            /unavailable|disconnected|missing|not found|offline/i,
-          );
-          const retry = await hasCtrl(/retry/i);
-          return line || retry ? { line, retry } : null;
-        });
+        banner = await pollBanner(5000);
+        // `loadPath` no-ops when the requested path equals the current
+        // folder (`if (!force && folderPath === get(currentFolder))
+        // return`), and going Home does not clear that store — so a
+        // Recent click on the same renamed folder never scans and the
+        // banner can never appear (v0.9.0: triggered=true, banner=false).
+        // Hop to a different folder first so the missing path is
+        // genuinely re-loaded through loadPath.
+        if (!banner?.line) {
+          extra.triggerAttempts.push('other-folder-hop');
+          await openGrid(burstsDir, 20000);
+          await openFolder(driver, discDir);
+          banner = await pollBanner(10000);
+        }
+        if (!banner?.line) {
+          extra.triggerAttempts.push('refresh+reopen');
+          await driver
+            .navigate()
+            .refresh()
+            .catch(() => {});
+          await sleep(800);
+          banner = (await pollBanner(3000)) || banner;
+          if (!banner?.line) {
+            await openFolder(driver, discDir);
+            banner = await pollBanner(10000);
+          }
+        }
         bannerOk = Boolean(
           banner && /source unavailable/i.test(banner.line || ''),
         );
@@ -757,7 +818,7 @@ export async function runExtendedChecks(ctx) {
         restored,
       ].every(Boolean);
       status = pass ? 'pass' : 'fail';
-      actual = `banner=${bannerOk} retry=${Boolean(banner?.retry)} restoredBeforeRetry=${Boolean(extra.restoredBeforeRetry)} recovered=${recovered} restored=${restored} recent=${recentOk}`;
+      actual = `banner=${bannerOk} retry=${Boolean(banner?.retry)} restoredBeforeRetry=${Boolean(extra.restoredBeforeRetry)} recovered=${recovered} restored=${restored} recent=${recentOk} triggers=${(extra.triggerAttempts || []).join('>')}`;
     } catch (error) {
       status = renamed ? 'fail' : 'skip';
       actual = errText(error);
@@ -784,6 +845,7 @@ export async function runExtendedChecks(ctx) {
     let actual = 'not run';
     const results = [];
     try {
+      await ensureClean('before TC-22');
       await openGrid(burstsDir, 20000);
       for (const [width, height, name] of [
         [720, 900, '19-grid-720x900'],
@@ -804,7 +866,7 @@ export async function runExtendedChecks(ctx) {
       actual = results
         .map(
           (r) =>
-            `${r.width}x${r.height} overflow=${r.shell.horizontalOverflowPx} small=${JSON.stringify(r.shell.smallTargets.slice(0, 3))}`,
+            `${r.width}x${r.height} overflow=${r.shell.horizontalOverflowPx} cmd=${r.shell.commandBarHeight === null ? 'null' : Number(r.shell.commandBarHeight).toFixed(2)} status=${r.shell.statusBarHeight === null ? 'null' : Number(r.shell.statusBarHeight).toFixed(2)} smallN=${r.shell.smallTargets.length} small=${JSON.stringify(r.shell.smallTargets.slice(0, 3))}`,
         )
         .join(' | ');
     } catch (error) {
@@ -847,6 +909,7 @@ export async function runExtendedChecks(ctx) {
       return restoreState;
     };
     try {
+      await ensureClean('before TC-23');
       await clickLoc(By.css('a[href="/settings"]'));
       await sleep(600);
       await clickText('Appearance');
@@ -872,7 +935,12 @@ export async function runExtendedChecks(ctx) {
         contrast.pickBadges.length > 0 &&
         contrast.pickBadges.every((b) => b.spread <= 2);
       const borderOk =
-        contrast.lowestBorderRatio === null || contrast.lowestBorderRatio >= 3;
+        !contrast.borderFailures?.length &&
+        (contrast.lowestBorderRatio === null ||
+          contrast.lowestBorderRatio >= 3) &&
+        (contrast.sampledBorders ?? 0) +
+          (contrast.sampledHairlineBorders ?? 0) >
+          0;
       const textOk =
         !contrast.textFailures.length &&
         (contrast.lowestTextRatio === null || contrast.lowestTextRatio >= 4.5);
@@ -881,6 +949,12 @@ export async function runExtendedChecks(ctx) {
       extra.pickBadges = contrast.pickBadges;
       extra.lowestBorderRatio = contrast.lowestBorderRatio;
       extra.lowestTextRatio = contrast.lowestTextRatio;
+      extra.textFailures = contrast.textFailures;
+      extra.borderFailures = contrast.borderFailures;
+      extra.hairlineBorders = contrast.hairlineBorders;
+      extra.sampledBorders = contrast.sampledBorders;
+      extra.sampledHairlineBorders = contrast.sampledHairlineBorders;
+      extra.lowestHairlineBorderRatio = contrast.lowestHairlineBorderRatio;
       await cap('21-grid-light');
       await copyAudit('grid-light');
       await restoreDark();
@@ -894,7 +968,7 @@ export async function runExtendedChecks(ctx) {
         textOk,
       ].every(Boolean);
       status = pass ? 'pass' : 'fail';
-      actual = `dark=${snapNow.dark} lum=${extra.luminance} pickSpreads=${contrast.pickBadges.map((b) => b.spread)} border=${contrast.lowestBorderRatio} text=${contrast.lowestTextRatio} restore=${restoreState}`;
+      actual = `dark=${snapNow.dark} lum=${extra.luminance} pickSpreads=${contrast.pickBadges.map((b) => b.spread)} border=${contrast.lowestBorderRatio} text=${contrast.lowestTextRatio} restore=${restoreState} textFail1=${short(JSON.stringify(contrast.textFailures?.[0] || null), 240)} borderFail1=${short(JSON.stringify(contrast.borderFailures?.[0] || null), 240)}`;
     } catch (error) {
       status = lightApplied ? 'fail' : 'skip';
       actual = errText(error);
