@@ -3,6 +3,7 @@ pub mod disk_space;
 pub mod events;
 pub mod formats;
 pub mod fs;
+pub mod histogram;
 pub mod image;
 pub mod models;
 pub mod phash;

@@ -1,5 +1,6 @@
 use crate::tauri_api::events::TauriEventHub;
 use crate::tauri_api::state::AppState;
+use gallery_core::histogram::{encode_clipping_mask_bytes, HistogramData};
 use gallery_core::models::{
     ColorLabel, CullFlag, ExportFileType, ExportOptions, ExportPreset, ExportReport, Favourite,
     FavouriteFolderGroup, FolderNode, FolderScanResult, FolderStats, LoadingMode,
@@ -614,4 +615,37 @@ pub async fn get_folder_hashes(
         .get_folder_hashes(&folder, std::path::Path::new(&state.thumbnail_path))
         .await
         .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+pub async fn get_photo_histogram(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<HistogramData, String> {
+    let roots = state.allowed_roots_snapshot();
+    let canonical_path =
+        crate::asset_serve::validate_path_in_roots(std::path::Path::new(&path), &roots)
+            .map_err(|status| format!("Path is not inside an allowed root ({status})"))?;
+    state
+        .histogram
+        .get_photo_histogram(&canonical_path, std::path::Path::new(&state.thumbnail_path))
+        .await
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+pub async fn get_photo_clipping_mask(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<tauri::ipc::Response, String> {
+    let roots = state.allowed_roots_snapshot();
+    let canonical_path =
+        crate::asset_serve::validate_path_in_roots(std::path::Path::new(&path), &roots)
+            .map_err(|status| format!("Path is not inside an allowed root ({status})"))?;
+    let mask = state
+        .histogram
+        .get_photo_clipping_mask(&canonical_path, std::path::Path::new(&state.thumbnail_path))
+        .await
+        .map_err(|err| err.to_string())?;
+    Ok(tauri::ipc::Response::new(encode_clipping_mask_bytes(&mask)))
 }

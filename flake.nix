@@ -90,7 +90,7 @@
 
             # This hash only changes when packages are added/removed/upgraded in yarn.lock.
             # It will NEVER change during release-please version bumps or frontend code changes.
-            outputHash = "sha256-qlWF97et6qbqF7FBuRIR4IFB6fuPAxrqlI/O2iVEHXM=";
+            outputHash = "sha256-LeJ9tHs+dG+ksqhUPby+/F4s4KpCxk4BnY5+tOpRyG4=";
             outputHashAlgo = "sha256";
             outputHashMode = "recursive";
 

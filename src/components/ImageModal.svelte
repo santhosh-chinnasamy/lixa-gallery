@@ -51,9 +51,19 @@
   import X from '@lucide/svelte/icons/x';
   import Info from '@lucide/svelte/icons/info';
   import ImageModalControls from './ImageModalControls.svelte';
+  import HistogramPanel from './HistogramPanel.svelte';
   import SlideshowModal from './SlideshowModal.svelte';
   import { page } from '$app/state';
-  import type { ColorLabel, PhotoMetadata } from '../types/photo';
+  import {
+    fetchPhotoClippingMask,
+    fetchPhotoHistogram,
+    type DecodedClippingMask,
+  } from '$lib/histogram';
+  import type {
+    ColorLabel,
+    HistogramData,
+    PhotoMetadata,
+  } from '../types/photo';
   import { t } from '$lib/i18n';
 
   // Props using Svelte 5 props rune
@@ -144,6 +154,26 @@
   let imageWidth = $state(0);
   let imageHeight = $state(0);
   let viewerSrc = $state('');
+
+  // Histogram + highlight/shadow clipping. Bins are fetched lazily while the
+  // info panel or the clipping overlay is on, and reset per photo.
+  let showClipping = $state(false);
+  let histogramData = $state<HistogramData | null>(null);
+  let histogramLoading = $state(false);
+  let histogramError = $state<string | null>(null);
+  let histogramRequestId = 0;
+  let histogramRequestedPath: string | null = null;
+  let clippingMask = $state<DecodedClippingMask | null>(null);
+  let clippingMaskRequestId = 0;
+  let clippingMaskRequestedPath: string | null = null;
+  let clippingCanvasEl = $state<HTMLCanvasElement | null>(null);
+  let clippingBox = $state<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  } | null>(null);
+  let clippingPaintKey = '';
 
   let showUI = $state(true);
   let uiTimeoutRef: ReturnType<typeof setTimeout>;
@@ -311,6 +341,12 @@
       event.preventDefault();
       event.stopPropagation();
       toggleZoomOneToOne();
+      return;
+    }
+    if (shortcutMatches(event, 'toggle-clipping')) {
+      event.preventDefault();
+      event.stopPropagation();
+      showClipping = !showClipping;
       return;
     }
     const rating = ratingFromKeyEvent(event);
@@ -825,8 +861,118 @@
         }
         resetUITimer();
       }
+      // Invalidate anything still in flight for the previous frame.
+      histogramRequestId += 1;
+      histogramRequestedPath = null;
+      histogramData = null;
+      histogramError = null;
+      histogramLoading = false;
+      clippingMaskRequestId += 1;
+      clippingMaskRequestedPath = null;
+      clippingMask = null;
+      clippingBox = null;
+      clippingPaintKey = '';
     }
     return () => clearTimeout(uiTimeoutRef);
+  });
+
+  // The histogram is lazy: fetched only while the info panel or the clipping
+  // overlay is on. The request id guards against fast arrow stepping painting
+  // bins that belong to a frame the viewer already left.
+  $effect(() => {
+    const path = selectedImage?.path ?? null;
+    const wanted = showInfo || showClipping;
+    if (!path || !wanted || histogramRequestedPath === path) return;
+    histogramRequestedPath = path;
+    const requestId = ++histogramRequestId;
+    histogramLoading = true;
+    histogramError = null;
+    void fetchPhotoHistogram(path)
+      .then((data) => {
+        if (requestId !== histogramRequestId) return;
+        histogramData = data;
+        histogramLoading = false;
+      })
+      .catch(() => {
+        if (requestId !== histogramRequestId) return;
+        histogramData = null;
+        histogramRequestedPath = null;
+        histogramError = t('viewer.histogramError');
+        histogramLoading = false;
+      });
+  });
+
+  // Fetch the clipping mask lazily while the overlay is visible. The mask is
+  // computed by the Rust analysis pipeline, avoiding tainted-canvas
+  // `getImageData` on the cross-origin loopback media server. The request id
+  // guards against fast arrow stepping painting a previous frame's mask.
+  $effect(() => {
+    const path = selectedImage?.path ?? null;
+    const ready = showClipping && imageLoaded && viewerSrc !== '';
+    if (!path || !ready || clippingMaskRequestedPath === path) return;
+    clippingMaskRequestedPath = path;
+    const requestId = ++clippingMaskRequestId;
+    void fetchPhotoClippingMask(path)
+      .then((decoded) => {
+        if (requestId !== clippingMaskRequestId) return;
+        clippingMask = decoded;
+      })
+      .catch(() => {
+        if (requestId !== clippingMaskRequestId) return;
+        clippingMask = null;
+        clippingMaskRequestedPath = null;
+      });
+  });
+
+  // Keep the clipping overlay canvas aligned to the rendered image bounds,
+  // including layout changes from window resizes or zoom.
+  $effect(() => {
+    const visible = showClipping && imageLoaded && viewerSrc !== '';
+    const img = imageEl;
+    if (!visible || !img) {
+      clippingBox = null;
+      return;
+    }
+    const measure = () => {
+      const current = imageEl;
+      if (!current) return;
+      const width = current.clientWidth;
+      const height = current.clientHeight;
+      if (width <= 0 || height <= 0) return;
+      clippingBox = {
+        left: current.offsetLeft,
+        top: current.offsetTop,
+        width,
+        height,
+      };
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(img);
+    if (containerEl) observer.observe(containerEl);
+    return () => observer.disconnect();
+  });
+
+  // Paint the decoded mask when the canvas, mask, or overlay box changes.
+  $effect(() => {
+    const canvas = clippingCanvasEl;
+    const mask = clippingMask;
+    const box = clippingBox;
+    if (!canvas || !box || !mask || mask.width <= 0 || mask.height <= 0) {
+      // A fresh canvas (or none) always needs paint; drop the memo key.
+      clippingPaintKey = '';
+      return;
+    }
+    if (!showClipping || !imageLoaded) return;
+    const paintKey = `${selectedImage?.path ?? ''}|${mask.width}x${mask.height}|${box.width}x${box.height}`;
+    if (paintKey === clippingPaintKey) return;
+    clippingPaintKey = paintKey;
+    canvas.width = mask.width;
+    canvas.height = mask.height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.putImageData(new ImageData(mask.rgba, mask.width, mask.height), 0, 0);
   });
 
   // Warm adjacent previews independently. Reading photoSource keeps this
@@ -1150,6 +1296,20 @@
           />
         {/if}
 
+        <!-- Non-interactive highlight/shadow clipping overlay, aligned to the
+             rendered image box and sharing its zoom/pan transform. -->
+        {#if showClipping && imageLoaded && viewerSrc && clippingBox}
+          <canvas
+            bind:this={clippingCanvasEl}
+            class="pointer-events-none absolute z-10"
+            aria-hidden="true"
+            style="left: {clippingBox.left}px; top: {clippingBox.top}px; width: {clippingBox.width}px; height: {clippingBox.height}px; transform: translate({offsetX}px, {offsetY}px) scale({zoomScale}); transition: {isDragging ||
+            isTouchDragging
+              ? 'none'
+              : 'transform 0.15s ease-out'}; transform-origin: center center;"
+          ></canvas>
+        {/if}
+
         <!-- Persistent cull status badge (visible even when the HUD hides) -->
         {#if cullFlag === 'picked'}
           <div
@@ -1237,6 +1397,14 @@
           </div>
 
           <div class="space-y-4">
+            <HistogramPanel
+              {histogramData}
+              {histogramLoading}
+              {histogramError}
+              {showClipping}
+              onToggleClipping={() => (showClipping = !showClipping)}
+            />
+
             <div>
               <p
                 class="text-xs font-medium uppercase tracking-wider text-[var(--lx-fg-muted)]"
@@ -1424,6 +1592,8 @@
           colorLabel={currentMarks?.label ?? null}
           {showInfo}
           onToggleInfo={toggleInfo}
+          {showClipping}
+          onToggleClipping={() => (showClipping = !showClipping)}
           onStartSlideshow={() => (isSlideshowOpen = true)}
           stackContext={currentStackContext}
           onOpenCompareMode={onOpenCompare

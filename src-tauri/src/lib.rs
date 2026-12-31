@@ -284,7 +284,9 @@ pub fn run() {
             commands::sync_photo_xmp,
             commands::import_folder_xmp,
             commands::export_folder_xmp,
-            commands::get_folder_hashes
+            commands::get_folder_hashes,
+            commands::get_photo_histogram,
+            commands::get_photo_clipping_mask
         ])
         .setup(|app| {
             let app_handle = app.handle().clone();
@@ -368,6 +370,9 @@ pub fn run() {
                     std::sync::Arc::new(infra::phash::ThumbnailDHasher),
                     fs.clone(),
                 );
+                let histogram = services::histogram_service::HistogramService::new(
+                    std::sync::Arc::new(infra::histogram::ImageHistogramProvider),
+                );
                 let favourite = services::favourite_service::FavouriteService::new(
                     marks.clone(),
                     marks,
@@ -395,6 +400,7 @@ pub fn run() {
                     gallery,
                     favourite,
                     hash,
+                    histogram,
                     xmp,
                     thumbnail_path: thumbnail_path.to_string_lossy().to_string(),
                     export_cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
