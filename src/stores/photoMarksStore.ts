@@ -3,6 +3,7 @@ import { get, writable } from 'svelte/store';
 import { createKeyedQueue } from '../lib/cull';
 import { errorText } from '../lib/errorText';
 import { toasts } from './toastStore';
+import { syncPhotoXmpIfEnabled } from './xmpStore';
 import type { ColorLabel, PhotoMarks } from '../types/photo';
 
 export const minRatingFilter = writable<number>(0);
@@ -64,6 +65,7 @@ function createPhotoMarksStore() {
     return queue.enqueue(path, async () => {
       try {
         await invoke('set_photo_rating', { path, rating: clamped });
+        void syncPhotoXmpIfEnabled(path);
       } catch (error) {
         toasts.show(`Couldn't update rating. ${errorText(error)}`);
         if (latestSequence.get(path) === sequence) {
@@ -91,6 +93,7 @@ function createPhotoMarksStore() {
     return queue.enqueue(path, async () => {
       try {
         await invoke('set_photo_label', { path, label });
+        void syncPhotoXmpIfEnabled(path);
       } catch (error) {
         toasts.show(`Couldn't update label. ${errorText(error)}`);
         if (latestSequence.get(path) === sequence) {
@@ -104,36 +107,42 @@ function createPhotoMarksStore() {
     });
   }
 
+  function initialize(): Promise<void> {
+    if (initialized) return Promise.resolve();
+    if (initializing) return initializing;
+    initializing = (async () => {
+      try {
+        const rows = await invoke<PhotoMarks[]>('get_photo_marks');
+        const next = new Map<string, PhotoMarks>();
+        for (const row of rows ?? []) {
+          if (!row?.path) continue;
+          const rating = clampRating(row.rating ?? 0);
+          const label = row.label ?? null;
+          if (rating === 0 && !label) continue;
+          next.set(row.path, { path: row.path, rating, label });
+        }
+        for (const [pendingPath] of latestSequence) {
+          const local = current().get(pendingPath);
+          if (local) next.set(pendingPath, local);
+          else next.delete(pendingPath);
+        }
+        marks.set(next);
+        initialized = true;
+      } catch (error) {
+        toasts.show(`Couldn't load ratings and labels. ${errorText(error)}`);
+      } finally {
+        initializing = null;
+      }
+    })();
+    return initializing;
+  }
+
   return {
     subscribe: marks.subscribe,
-    initialize(): Promise<void> {
-      if (initialized) return Promise.resolve();
-      if (initializing) return initializing;
-      initializing = (async () => {
-        try {
-          const rows = await invoke<PhotoMarks[]>('get_photo_marks');
-          const next = new Map<string, PhotoMarks>();
-          for (const row of rows ?? []) {
-            if (!row?.path) continue;
-            const rating = clampRating(row.rating ?? 0);
-            const label = row.label ?? null;
-            if (rating === 0 && !label) continue;
-            next.set(row.path, { path: row.path, rating, label });
-          }
-          for (const [pendingPath] of latestSequence) {
-            const local = current().get(pendingPath);
-            if (local) next.set(pendingPath, local);
-            else next.delete(pendingPath);
-          }
-          marks.set(next);
-          initialized = true;
-        } catch (error) {
-          toasts.show(`Couldn't load ratings and labels. ${errorText(error)}`);
-        } finally {
-          initializing = null;
-        }
-      })();
-      return initializing;
+    initialize,
+    refresh(): Promise<void> {
+      initialized = false;
+      return initialize();
     },
     setRating,
     setLabel,

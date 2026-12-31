@@ -1,16 +1,32 @@
 <script lang="ts">
+  import { invoke } from '@tauri-apps/api/core';
+  import { get } from 'svelte/store';
   import { Button } from '$lib/components/ui/button';
+  import { Switch } from '$lib/components/ui/switch';
+  import { errorText } from '$lib/errorText';
   import {
     openLogsFolder,
     getLogDirectory,
     getDiagnosticReport,
     info,
+    reportError,
   } from '$lib/logger';
   import {
     autoAdvance,
+    currentFolder,
     loadingMode,
     type LoadingMode,
   } from '../../stores/galleryStore';
+  import { photoMarks } from '../../stores/photoMarksStore';
+  import {
+    formatXmpExportSummary,
+    formatXmpImportSummary,
+    xmpEnabled,
+    xmpNaming,
+    type SidecarNaming,
+    type XmpExportReport,
+    type XmpImportReport,
+  } from '../../stores/xmpStore';
   import {
     themeIsDark,
     themePreference,
@@ -82,6 +98,8 @@
   let includeFilePaths = $state(false);
   let isCopyingDiagnostic = $state(false);
   let diagnosticStatus = $state<string>('');
+  let xmpBusy = $state(false);
+  let xmpStatus = $state<string>('');
 
   $effect(() => {
     getLogDirectory()
@@ -171,6 +189,66 @@
       icon: MonitorIcon,
     },
   ];
+
+  const xmpNamingOptions: {
+    value: SidecarNaming;
+    label: string;
+    example: string;
+  }[] = [
+    {
+      value: 'lightroom',
+      label: t('settings.xmpNamingLightroom'),
+      example: t('settings.xmpNamingLightroomExample'),
+    },
+    {
+      value: 'darktable',
+      label: t('settings.xmpNamingDarktable'),
+      example: t('settings.xmpNamingDarktableExample'),
+    },
+  ];
+
+  async function handleExportFolderXmp() {
+    const folder = get(currentFolder);
+    if (!folder || xmpBusy) return;
+    xmpBusy = true;
+    xmpStatus = t('settings.xmpExportRunning');
+    try {
+      const report = await invoke<XmpExportReport>('export_folder_xmp', {
+        folder,
+        naming: get(xmpNaming),
+      });
+      xmpStatus = formatXmpExportSummary(report);
+    } catch (error) {
+      const message = `${t('settings.xmpExportFailed')} ${errorText(error)}`;
+      reportError(message);
+      xmpStatus = message;
+    } finally {
+      xmpBusy = false;
+    }
+  }
+
+  async function handleImportFolderXmp() {
+    const folder = get(currentFolder);
+    if (!folder || xmpBusy) return;
+    xmpBusy = true;
+    xmpStatus = t('settings.xmpImportRunning');
+    try {
+      const report = await invoke<XmpImportReport>('import_folder_xmp', {
+        folder,
+        naming: get(xmpNaming),
+      });
+      xmpStatus = formatXmpImportSummary(report);
+      if (report.updated > 0) {
+        await photoMarks.refresh();
+      }
+    } catch (error) {
+      const message = `${t('settings.xmpImportFailed')} ${errorText(error)}`;
+      reportError(message);
+      xmpStatus = message;
+    } finally {
+      xmpBusy = false;
+    }
+  }
 </script>
 
 <div class="flex h-full min-h-0 flex-1 overflow-hidden bg-background">
@@ -307,6 +385,110 @@
             >
               {$autoAdvance ? 'On' : 'Off'}
             </button>
+          </div>
+
+          <div class="space-y-3">
+            <div>
+              <h3
+                id="settings-xmp-title"
+                class="text-sm font-semibold text-foreground"
+              >
+                {t('settings.xmpHeading')}
+              </h3>
+              <p class="mt-1 text-xs leading-relaxed text-muted-foreground">
+                {t('settings.xmpHelp')}
+              </p>
+            </div>
+
+            <div
+              class="flex items-center justify-between gap-4 rounded-md border bg-card p-4"
+            >
+              <div>
+                <div class="text-sm font-medium text-foreground">
+                  {t('settings.xmpWriteToggle')}
+                </div>
+                <p class="mt-0.5 text-xs text-muted-foreground">
+                  {t('settings.xmpWriteHelp')}
+                </p>
+              </div>
+              <Switch
+                checked={$xmpEnabled}
+                aria-label={t('settings.xmpWriteToggle')}
+                onCheckedChange={(value) => xmpEnabled.set(value)}
+              />
+            </div>
+
+            <div>
+              <div
+                id="xmp-naming-label"
+                class="text-sm font-medium text-foreground"
+              >
+                {t('settings.xmpNaming')}
+              </div>
+              <p class="mt-0.5 text-xs text-muted-foreground">
+                {t('settings.xmpNamingHelp')}
+              </p>
+              <div
+                role="radiogroup"
+                aria-labelledby="xmp-naming-label"
+                class="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2"
+              >
+                {#each xmpNamingOptions as option (option.value)}
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={$xmpNaming === option.value}
+                    onclick={() => xmpNaming.set(option.value)}
+                    class={`flex min-h-9 items-center justify-between gap-2 rounded-md border px-3 py-2 text-left transition-colors ${
+                      $xmpNaming === option.value
+                        ? 'border-primary bg-primary/5 ring-2 ring-primary/20'
+                        : 'bg-card hover:bg-accent'
+                    }`}
+                  >
+                    <span class="text-sm font-semibold text-foreground">
+                      {option.label}
+                    </span>
+                    <span class="font-mono text-xs text-muted-foreground">
+                      {option.example}
+                    </span>
+                  </button>
+                {/each}
+              </div>
+            </div>
+
+            {#if $currentFolder}
+              <div class="rounded-md border bg-card p-4">
+                <p class="text-xs text-muted-foreground">
+                  {t('settings.xmpCurrentFolderHelp')}
+                </p>
+                <div class="mt-3 flex flex-wrap gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onclick={handleExportFolderXmp}
+                    disabled={xmpBusy}
+                  >
+                    {t('settings.xmpExportCurrentFolder')}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onclick={handleImportFolderXmp}
+                    disabled={xmpBusy}
+                  >
+                    {t('settings.xmpImportCurrentFolder')}
+                  </Button>
+                </div>
+                {#if xmpStatus}
+                  <p
+                    class="mt-2 text-xs font-medium text-primary"
+                    role="status"
+                  >
+                    {xmpStatus}
+                  </p>
+                {/if}
+              </div>
+            {/if}
           </div>
         </section>
       {:else if activeSection === 'loading'}
