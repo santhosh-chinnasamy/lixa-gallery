@@ -253,6 +253,8 @@ pub fn run() {
             commands::export_favourites,
             commands::begin_export,
             commands::cancel_export,
+            commands::estimate_move_rejects,
+            commands::move_rejects,
             commands::add_favourite,
             commands::remove_favourite,
             commands::get_favourites,

@@ -2,11 +2,15 @@ use gallery_core::events::EventHub;
 use gallery_core::formats::{
     extension, group_raw_jpeg_pairs, is_heic_path, is_jpeg_extension, is_raw_path,
 };
-use gallery_core::fs::{collision_key, is_cross_device, uniquified_file_name, FileSystem};
+use gallery_core::fs::{
+    collision_key, is_cross_device, uniquified_file_name, FileSystem, TrashSink,
+    UnavailableTrashSink,
+};
 use gallery_core::models::{
     ColorLabel, CullFlag, ExportFailure, ExportFileType, ExportOptions, ExportPreset, ExportReport,
-    Favourite, FavouriteFolderGroup, FileMetadata, GalleryError, PhotoCullState, PhotoMarks,
-    PhotoMetadata, Result, Workspace,
+    Favourite, FavouriteFolderGroup, FileMetadata, GalleryError, MoveRejectsEstimate,
+    MoveRejectsReport, PhotoCullState, PhotoMarks, PhotoMetadata, RejectDestination, Result,
+    Workspace,
 };
 use gallery_core::repos::{
     CullFlagRepository, FavouriteRepository, PhotoMarksRepository, PhotoRepository,
@@ -14,7 +18,7 @@ use gallery_core::repos::{
 };
 use std::{
     collections::{HashMap, HashSet},
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     io::ErrorKind,
     path::{Path, PathBuf},
     sync::{
@@ -32,6 +36,7 @@ pub struct FavouriteService {
     photo_repo: Arc<dyn PhotoRepository>,
     workspace_repo: Arc<dyn WorkspaceRepository>,
     fs: Arc<dyn FileSystem>,
+    trash_sink: Arc<dyn TrashSink>,
 }
 
 impl FavouriteService {
@@ -50,7 +55,15 @@ impl FavouriteService {
             photo_repo,
             workspace_repo,
             fs,
+            trash_sink: Arc::new(UnavailableTrashSink),
         }
+    }
+
+    /// Replace the OS trash adapter used by [`Self::move_rejects`]. The default
+    /// is [`UnavailableTrashSink`], which refuses without deleting anything.
+    pub fn with_trash_sink(mut self, sink: Arc<dyn TrashSink>) -> Self {
+        self.trash_sink = sink;
+        self
     }
 
     pub async fn set_cull_flag(&self, path: String, flag: CullFlag) -> Result<()> {
@@ -83,6 +96,324 @@ impl FavouriteService {
 
     pub async fn get_cull_flags(&self) -> Result<Vec<PhotoCullState>> {
         self.flag_repo.list_flags().await
+    }
+
+    pub async fn estimate_move_rejects(
+        &self,
+        folder_root: &str,
+        destination: RejectDestination,
+    ) -> Result<MoveRejectsEstimate> {
+        ensure_folder_root(folder_root)?;
+        let plan = self.plan_reject_move(folder_root, destination).await?;
+
+        let mut seen_files = HashSet::new();
+        let mut file_count = 0usize;
+        let mut total_bytes = 0u64;
+        for group in &plan.active {
+            for file in &group.files {
+                if !seen_files.insert(file.clone()) {
+                    continue;
+                }
+                file_count += 1;
+                total_bytes = total_bytes.saturating_add(self.reject_file_size(file).await?);
+            }
+        }
+
+        Ok(MoveRejectsEstimate {
+            reject_count: plan.active.len(),
+            file_count,
+            total_bytes,
+            destination_path: reject_destination_path(folder_root, destination),
+            folder_root: folder_root.to_string(),
+        })
+    }
+
+    pub async fn move_rejects(
+        &self,
+        folder_root: &str,
+        destination: RejectDestination,
+    ) -> Result<MoveRejectsReport> {
+        ensure_folder_root(folder_root)?;
+        let destination_path = reject_destination_path(folder_root, destination);
+        let plan = self.plan_reject_move(folder_root, destination).await?;
+
+        if destination == RejectDestination::OsTrash {
+            let mut files = Vec::new();
+            let mut seen = HashSet::new();
+            for group in &plan.active {
+                for file in &group.files {
+                    if seen.insert(file.clone()) {
+                        files.push(file.clone());
+                    }
+                }
+            }
+            files.sort();
+
+            let mut report = MoveRejectsReport {
+                destination_path,
+                ..MoveRejectsReport::default()
+            };
+            if files.is_empty() {
+                return Ok(report);
+            }
+            self.trash_sink.move_to_trash(&files).await?;
+            report.total = files.len();
+            report.moved = files.len();
+            report.by_folder.insert(".".to_string(), files.len());
+            return Ok(report);
+        }
+
+        let destination_root = Path::new(folder_root).join("_rejected");
+        let destination_root_string = destination_root.to_string_lossy().into_owned();
+        let mut report = MoveRejectsReport {
+            destination_path,
+            ..MoveRejectsReport::default()
+        };
+        let mut taken_by_dir: HashMap<PathBuf, HashSet<String>> = HashMap::new();
+
+        // Files already inside `_rejected/` stay put so repeat runs are
+        // idempotent; they still count as skipped in the report.
+        let mut skipped_files = HashSet::new();
+        for group in &plan.skipped {
+            for file in &group.files {
+                if skipped_files.insert(file.clone()) {
+                    report.skipped += 1;
+                }
+            }
+        }
+        report.total += report.skipped;
+
+        // Deduplicate bound files across rejected flags (for example when both
+        // halves of a RAW+JPEG pair carry a rejected flag).
+        let mut jobs: Vec<(PathBuf, PathBuf)> = Vec::new();
+        let mut seen_jobs = HashSet::new();
+        for group in &plan.active {
+            for file in &group.files {
+                if seen_jobs.insert(file.clone()) {
+                    jobs.push((file.clone(), group.relative_parent.clone()));
+                }
+            }
+        }
+        report.total += jobs.len();
+
+        let mut destinations: HashMap<PathBuf, PathBuf> = HashMap::new();
+        for (source, relative_parent) in jobs {
+            let destination_dir = destination_root.join(&relative_parent);
+            match self
+                .move_reject_file(&source, &destination_dir, &mut taken_by_dir)
+                .await
+            {
+                Ok(RejectPlacement::Moved(dest)) => {
+                    report.moved += 1;
+                    record_reject_placed(&mut report, &dest, &destination_root_string);
+                    destinations.insert(source, dest);
+                }
+                Ok(RejectPlacement::Renamed(dest)) => {
+                    report.renamed += 1;
+                    record_reject_placed(&mut report, &dest, &destination_root_string);
+                    destinations.insert(source, dest);
+                }
+                Ok(RejectPlacement::Skipped) => {
+                    report.skipped += 1;
+                }
+                Err(err) => {
+                    let path = source.to_string_lossy().into_owned();
+                    push_reject_failure(&mut report, &path, failure_reason(&err));
+                }
+            }
+        }
+
+        for group in &plan.active {
+            let flag_source = PathBuf::from(&group.flag_path);
+            let Some(dest) = destinations.get(&flag_source) else {
+                continue;
+            };
+            if let Err(err) = self
+                .relocate_rejected_after_move(&group.flag_path, dest)
+                .await
+            {
+                push_reject_failure(
+                    &mut report,
+                    &group.flag_path,
+                    format!(
+                        "the file was moved, but its flag or marks could not be relocated: {err}"
+                    ),
+                );
+            }
+        }
+
+        Ok(report)
+    }
+
+    async fn plan_reject_move(
+        &self,
+        folder_root: &str,
+        destination: RejectDestination,
+    ) -> Result<RejectPlan> {
+        let states = self.flag_repo.list_flags_by_prefix(folder_root).await?;
+        let destination_root = match destination {
+            RejectDestination::RejectedSubfolder => Some(Path::new(folder_root).join("_rejected")),
+            RejectDestination::OsTrash => None,
+        };
+        let destination_root_string = destination_root
+            .as_ref()
+            .map(|root| root.to_string_lossy().into_owned());
+
+        let mut active_states = Vec::new();
+        let mut skipped_states = Vec::new();
+        for state in states {
+            if state.flag != CullFlag::Rejected {
+                continue;
+            }
+            if !path_in_folder(&state.path, folder_root) {
+                continue;
+            }
+            let already_in_destination = destination_root_string
+                .as_deref()
+                .is_some_and(|root| path_in_folder(&state.path, root));
+            if already_in_destination {
+                skipped_states.push(state);
+            } else {
+                active_states.push(state);
+            }
+        }
+        active_states.sort_by(|left, right| left.path.cmp(&right.path));
+        skipped_states.sort_by(|left, right| left.path.cmp(&right.path));
+
+        let mut active = Vec::with_capacity(active_states.len());
+        for state in active_states {
+            active.push(self.reject_group_for_flag(state, folder_root).await?);
+        }
+        let mut skipped = Vec::with_capacity(skipped_states.len());
+        for state in skipped_states {
+            skipped.push(self.reject_group_for_flag(state, folder_root).await?);
+        }
+        Ok(RejectPlan { active, skipped })
+    }
+
+    async fn reject_group_for_flag(
+        &self,
+        state: PhotoCullState,
+        folder_root: &str,
+    ) -> Result<RejectMoveGroup> {
+        let source = PathBuf::from(&state.path);
+        let files = self.bound_reject_files(&source).await?;
+        let relative_parent = source
+            .parent()
+            .and_then(|parent| parent.strip_prefix(Path::new(folder_root)).ok())
+            .map(|parent| parent.to_path_buf())
+            .unwrap_or_default();
+        Ok(RejectMoveGroup {
+            flag_path: state.path,
+            files,
+            relative_parent,
+        })
+    }
+
+    /// The rejected frame, its RAW/JPEG sibling when present, and every
+    /// existing XMP sidecar using either Lightroom (`<stem>.xmp`) or darktable
+    /// (`<file>.xmp`) naming.
+    async fn bound_reject_files(&self, flagged: &Path) -> Result<Vec<PathBuf>> {
+        let mut images = Vec::new();
+        push_unique_path(&mut images, flagged.to_path_buf());
+
+        if let Some(parent) = flagged.parent() {
+            if let Ok(listing) = self.fs.list_images_in_dir(parent).await {
+                for group in group_raw_jpeg_pairs(listing) {
+                    if group.primary == flagged || group.sidecar.as_deref() == Some(flagged) {
+                        push_unique_path(&mut images, group.primary);
+                        if let Some(sidecar) = group.sidecar {
+                            push_unique_path(&mut images, sidecar);
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+
+        let mut files = images.clone();
+        for image in &images {
+            let Some(parent) = image.parent() else {
+                continue;
+            };
+            let names = self.fs.list_dir_names(parent).await?;
+            let mut existing: HashMap<String, OsString> = HashMap::new();
+            for name in names {
+                existing.insert(collision_key(&name), name);
+            }
+            for candidate in xmp_sidecar_candidates(image) {
+                let key = collision_key(&candidate);
+                if let Some(actual) = existing.get(&key) {
+                    push_unique_path(&mut files, parent.join(actual.as_os_str()));
+                }
+            }
+        }
+
+        files.sort();
+        Ok(files)
+    }
+
+    async fn reject_file_size(&self, path: &Path) -> Result<u64> {
+        match self.fs.file_len(path).await {
+            Ok(len) => Ok(len),
+            Err(GalleryError::Io(err)) if err.kind() == ErrorKind::NotFound => Ok(0),
+            Err(err) => Err(err),
+        }
+    }
+
+    async fn move_reject_file(
+        &self,
+        source: &Path,
+        destination_dir: &Path,
+        taken_by_dir: &mut HashMap<PathBuf, HashSet<String>>,
+    ) -> Result<RejectPlacement> {
+        let name = source
+            .file_name()
+            .ok_or_else(|| GalleryError::InvalidPath(source.to_string_lossy().into_owned()))?;
+        self.fs.create_dir_all(destination_dir).await?;
+        self.seed_taken_names(destination_dir, taken_by_dir).await?;
+
+        let natural = destination_dir.join(name);
+        if self.is_same_file(source, &natural).await? {
+            return Ok(RejectPlacement::Skipped);
+        }
+
+        let taken = taken_by_dir
+            .get_mut(&destination_dir.to_path_buf())
+            .ok_or_else(|| {
+                GalleryError::Unknown(
+                    "reject destination was not prepared for name reservation".to_string(),
+                )
+            })?;
+        let (dest, renamed) = self
+            .place_without_overwrite(source, destination_dir, name, true, taken)
+            .await?;
+        if renamed {
+            Ok(RejectPlacement::Renamed(dest))
+        } else {
+            Ok(RejectPlacement::Moved(dest))
+        }
+    }
+
+    /// Q10 write-before-delete relocation: write the rejected flag and marks at
+    /// the destination before clearing the source rows.
+    async fn relocate_rejected_after_move(&self, source_path: &str, dest: &Path) -> Result<()> {
+        let dest_path = dest.to_string_lossy().into_owned();
+        self.flag_repo
+            .set_flag(&dest_path, CullFlag::Rejected)
+            .await?;
+        self.flag_repo
+            .set_flag(source_path, CullFlag::Unflagged)
+            .await?;
+
+        let marks = self.marks_repo.get_marks(source_path).await?;
+        if marks.rating > 0 || marks.label.is_some() {
+            self.marks_repo.set_rating(&dest_path, marks.rating).await?;
+            self.marks_repo.set_label(&dest_path, marks.label).await?;
+            self.marks_repo.set_rating(source_path, 0).await?;
+            self.marks_repo.set_label(source_path, None).await?;
+        }
+        Ok(())
     }
 
     pub async fn export_favourites(
@@ -649,6 +980,23 @@ enum PlacedResult {
     Skipped,
 }
 
+struct RejectPlan {
+    active: Vec<RejectMoveGroup>,
+    skipped: Vec<RejectMoveGroup>,
+}
+
+struct RejectMoveGroup {
+    flag_path: String,
+    files: Vec<PathBuf>,
+    relative_parent: PathBuf,
+}
+
+enum RejectPlacement {
+    Moved(PathBuf),
+    Renamed(PathBuf),
+    Skipped,
+}
+
 fn record_placed_file(
     report: &mut ExportReport,
     source: &Path,
@@ -694,6 +1042,77 @@ fn push_failure(report: &mut ExportReport, path: &str, reason: String) {
         path: path.to_string(),
         reason,
     });
+}
+
+fn record_reject_placed(report: &mut MoveRejectsReport, dest: &Path, destination_root: &str) {
+    let key = folder_key(dest, destination_root);
+    *report.by_folder.entry(key).or_insert(0) += 1;
+}
+
+fn push_reject_failure(report: &mut MoveRejectsReport, path: &str, reason: String) {
+    log::warn!("move rejects failed for {path}: {reason}");
+    report.failed += 1;
+    report.failures.push(ExportFailure {
+        path: path.to_string(),
+        reason,
+    });
+}
+
+fn ensure_folder_root(folder_root: &str) -> Result<()> {
+    if folder_root.trim().is_empty() {
+        return Err(GalleryError::InvalidInput(
+            "folder root is required to move rejects".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn reject_destination_path(folder_root: &str, destination: RejectDestination) -> String {
+    match destination {
+        RejectDestination::RejectedSubfolder => Path::new(folder_root)
+            .join("_rejected")
+            .to_string_lossy()
+            .into_owned(),
+        RejectDestination::OsTrash => "OS Trash".to_string(),
+    }
+}
+
+/// Boundary-safe folder containment matching `FolderPrefixFilter`: `/shoot`
+/// contains `/shoot/a.jpg` and `/shoot/day/a.jpg`, never `/shoot-2/a.jpg`.
+fn path_in_folder(path: &str, folder_root: &str) -> bool {
+    if folder_root.is_empty() {
+        return true;
+    }
+    if folder_root.ends_with('/') || folder_root.ends_with('\\') {
+        return path.starts_with(folder_root);
+    }
+    let sep = if folder_root.contains('\\') && !folder_root.contains('/') {
+        '\\'
+    } else {
+        '/'
+    };
+    path == folder_root || path.starts_with(&format!("{folder_root}{sep}"))
+}
+
+fn push_unique_path(paths: &mut Vec<PathBuf>, path: PathBuf) {
+    if !paths.iter().any(|existing| existing == &path) {
+        paths.push(path);
+    }
+}
+
+fn xmp_sidecar_candidates(image: &Path) -> Vec<OsString> {
+    let mut candidates = Vec::new();
+    if let Some(stem) = image.file_stem() {
+        let mut name = stem.to_os_string();
+        name.push(".xmp");
+        candidates.push(name);
+    }
+    if let Some(file_name) = image.file_name() {
+        let mut name = file_name.to_os_string();
+        name.push(".xmp");
+        candidates.push(name);
+    }
+    candidates
 }
 
 fn failure_reason(err: &GalleryError) -> String {

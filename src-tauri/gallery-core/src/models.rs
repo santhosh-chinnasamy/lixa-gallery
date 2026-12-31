@@ -555,6 +555,47 @@ pub struct ExportReport {
     pub by_folder: std::collections::BTreeMap<String, u32>,
 }
 
+/// Where a rejected photo should be sent by the Move Rejects flow.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RejectDestination {
+    /// Move into `<folder_root>/_rejected/`, preserving relative subfolders.
+    #[default]
+    RejectedSubfolder,
+    /// Move to the operating system trash / recycle bin via [`crate::fs::TrashSink`].
+    OsTrash,
+}
+
+/// Dry-run summary for moving rejected photos. `file_count` includes paired
+/// RAW/JPEG files and existing XMP sidecars, not only rejected frames.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MoveRejectsEstimate {
+    pub reject_count: usize,
+    pub file_count: usize,
+    pub total_bytes: u64,
+    pub destination_path: String,
+    pub folder_root: String,
+}
+
+/// Outcome of one Move Rejects run. Counts are per file: `moved` counts files
+/// placed under their original name, `renamed` counts files written as
+/// `name (n).ext` because the destination name was taken, `skipped` counts
+/// files left in place (including files already inside `_rejected/`), and
+/// `failed` matches `failures`. `total` is the number of files considered.
+/// `by_folder` covers files placed (moved or renamed), keyed by folder relative
+/// to the destination root (`"."` for the root itself).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MoveRejectsReport {
+    pub moved: usize,
+    pub renamed: usize,
+    pub skipped: usize,
+    pub failed: usize,
+    pub failures: Vec<ExportFailure>,
+    pub total: usize,
+    pub destination_path: String,
+    pub by_folder: std::collections::BTreeMap<String, usize>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Workspace {
     pub id: String,
