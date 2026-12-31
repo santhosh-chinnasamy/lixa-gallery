@@ -2,8 +2,9 @@ use crate::tauri_api::events::TauriEventHub;
 use crate::tauri_api::state::AppState;
 use gallery_core::models::{
     ColorLabel, CullFlag, ExportFileType, ExportOptions, ExportPreset, ExportReport, Favourite,
-    FavouriteFolderGroup, FolderNode, FolderScanResult, FolderStats, LoadingMode, PhotoCullState,
-    PhotoMarks, PhotoMetadata, Workspace,
+    FavouriteFolderGroup, FolderNode, FolderScanResult, FolderStats, LoadingMode,
+    MoveRejectsEstimate, MoveRejectsReport, PhotoCullState, PhotoMarks, PhotoMetadata,
+    RejectDestination, Workspace,
 };
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -81,6 +82,32 @@ pub fn begin_export(state: State<'_, AppState>) {
 #[tauri::command]
 pub fn cancel_export(state: State<'_, AppState>) {
     state.export_cancel.store(true, Ordering::SeqCst);
+}
+
+#[tauri::command]
+pub async fn estimate_move_rejects(
+    state: State<'_, AppState>,
+    folder_root: String,
+    destination: Option<RejectDestination>,
+) -> Result<MoveRejectsEstimate, String> {
+    state
+        .favourite
+        .estimate_move_rejects(&folder_root, destination.unwrap_or_default())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn move_rejects(
+    state: State<'_, AppState>,
+    folder_root: String,
+    destination: Option<RejectDestination>,
+) -> Result<MoveRejectsReport, String> {
+    state
+        .favourite
+        .move_rejects(&folder_root, destination.unwrap_or_default())
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

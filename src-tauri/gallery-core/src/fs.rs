@@ -1,4 +1,4 @@
-use crate::models::{FileMetadata, Result};
+use crate::models::{FileMetadata, GalleryError, Result};
 use async_trait::async_trait;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -41,6 +41,29 @@ pub trait FileSystem: Send + Sync {
     /// Delete `path`. A missing file is success, so a partial copy can be
     /// cleaned up more than once.
     async fn remove_file(&self, path: &Path) -> Result<()>;
+}
+
+/// Moves files to the operating system trash / recycle bin.
+///
+/// The default [`UnavailableTrashSink`] refuses the request without deleting
+/// anything. A future `trash` crate adapter can implement this trait without
+/// changing the service or IPC layers.
+#[async_trait]
+pub trait TrashSink: Send + Sync {
+    async fn move_to_trash(&self, paths: &[PathBuf]) -> Result<()>;
+}
+
+/// Safe zero-dependency placeholder for builds without an OS trash adapter.
+pub struct UnavailableTrashSink;
+
+#[async_trait]
+impl TrashSink for UnavailableTrashSink {
+    async fn move_to_trash(&self, _paths: &[PathBuf]) -> Result<()> {
+        Err(GalleryError::InvalidInput(
+            "OS trash integration is not enabled on this build yet; choose the _rejected folder instead."
+                .to_string(),
+        ))
+    }
 }
 
 /// Retry an I/O operation once after a short async delay when the error is
