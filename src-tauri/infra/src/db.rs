@@ -6,7 +6,8 @@ use gallery_core::models::{
 };
 use gallery_core::repos::{
     CachedPhotoRecord, CullFlagRepository, FavouriteRepository, FolderStatsRepository,
-    PhotoMarksRepository, PhotoRepository, WorkspaceRepository,
+    PhotoHashRecord, PhotoHashRepository, PhotoMarksRepository, PhotoRepository,
+    WorkspaceRepository,
 };
 use sqlx::{
     sqlite::{SqliteConnectOptions, SqliteJournalMode, SqliteSynchronous},
@@ -869,6 +870,73 @@ impl FolderStatsRepository for SqliteFolderStatsRepository {
     }
 }
 
+pub struct SqlitePhotoHashRepository {
+    pool: SqlitePool,
+}
+
+impl SqlitePhotoHashRepository {
+    pub fn new(pool: SqlitePool) -> Self {
+        Self { pool }
+    }
+}
+
+#[async_trait]
+impl PhotoHashRepository for SqlitePhotoHashRepository {
+    async fn get_hashes_for_prefix(&self, prefix: &str) -> Result<Vec<PhotoHashRecord>> {
+        let filter = FolderPrefixFilter::for_path(prefix);
+        let mut qb: QueryBuilder<Sqlite> =
+            QueryBuilder::new("SELECT path, mtime, size, dhash FROM photo_hashes WHERE ");
+        filter.apply(&mut qb);
+        qb.push(" ORDER BY path ASC");
+        let rows = qb.build().fetch_all(&self.pool).await.map_err(db_err)?;
+
+        Ok(rows
+            .into_iter()
+            .map(|row| PhotoHashRecord {
+                path: row.get("path"),
+                mtime: row.get("mtime"),
+                size: row.get("size"),
+                dhash: row.get("dhash"),
+            })
+            .collect())
+    }
+
+    async fn upsert_hashes_batch(
+        &self,
+        records: &[PhotoHashRecord],
+        updated_at: i64,
+    ) -> Result<()> {
+        if records.is_empty() {
+            return Ok(());
+        }
+
+        let mut tx = self.pool.begin().await.map_err(db_err)?;
+        const CHUNK: usize = 500;
+        for chunk in records.chunks(CHUNK) {
+            let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(
+                "INSERT INTO photo_hashes (path, mtime, size, dhash, updated_at) ",
+            );
+            qb.push_values(chunk, |mut b, record| {
+                b.push_bind(&record.path)
+                    .push_bind(record.mtime)
+                    .push_bind(record.size)
+                    .push_bind(&record.dhash)
+                    .push_bind(updated_at);
+            });
+            qb.push(
+                " ON CONFLICT(path) DO UPDATE SET
+                    mtime = excluded.mtime,
+                    size = excluded.size,
+                    dhash = excluded.dhash,
+                    updated_at = excluded.updated_at",
+            );
+            qb.build().execute(&mut *tx).await.map_err(db_err)?;
+        }
+        tx.commit().await.map_err(db_err)?;
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1680,5 +1748,106 @@ mod tests {
             day1.iter().map(|m| m.path.as_str()).collect::<Vec<_>>(),
             vec!["/shoots/day1/a.jpg", "/shoots/day1/sub/b.jpg"]
         );
+    }
+
+    fn hash_record(path: &str, mtime: i64, size: i64, dhash: &str) -> PhotoHashRecord {
+        PhotoHashRecord {
+            path: path.to_string(),
+            mtime,
+            size,
+            dhash: dhash.to_string(),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_photo_hash_repo_round_trip_update_and_chunking() {
+        let pool = setup_test_db().await;
+        let repo = SqlitePhotoHashRepository::new(pool);
+
+        assert!(repo
+            .get_hashes_for_prefix("/photos/")
+            .await
+            .unwrap()
+            .is_empty());
+
+        repo.upsert_hashes_batch(
+            &[hash_record("/photos/a.jpg", 10, 100, "0123456789abcdef")],
+            1_700_000_000,
+        )
+        .await
+        .unwrap();
+
+        let rows = repo.get_hashes_for_prefix("/photos/").await.unwrap();
+        assert_eq!(
+            rows,
+            vec![hash_record("/photos/a.jpg", 10, 100, "0123456789abcdef")]
+        );
+
+        repo.upsert_hashes_batch(
+            &[hash_record("/photos/a.jpg", 20, 200, "fedcba9876543210")],
+            1_700_000_001,
+        )
+        .await
+        .unwrap();
+        let rows = repo.get_hashes_for_prefix("/photos/").await.unwrap();
+        assert_eq!(
+            rows,
+            vec![hash_record("/photos/a.jpg", 20, 200, "fedcba9876543210")]
+        );
+
+        let batch: Vec<PhotoHashRecord> = (0..501)
+            .map(|i| {
+                hash_record(
+                    &format!("/photos/bulk/{i:04}.jpg"),
+                    i as i64,
+                    1_000 + i as i64,
+                    "aaaaaaaaaaaaaaaa",
+                )
+            })
+            .collect();
+        repo.upsert_hashes_batch(&batch, 1_700_000_002)
+            .await
+            .unwrap();
+        let bulk = repo.get_hashes_for_prefix("/photos/bulk/").await.unwrap();
+        assert_eq!(bulk.len(), 501);
+    }
+
+    #[tokio::test]
+    async fn test_photo_hash_repo_prefix_boundaries_and_wildcards() {
+        let pool = setup_test_db().await;
+        let repo = SqlitePhotoHashRepository::new(pool);
+
+        let paths = [
+            "/photos/trip/1.jpg",
+            "/photos/trip/sub/2.jpg",
+            "/photos/trip-2/1.jpg",
+            "/photos/100%_raw/1.jpg",
+            "/photos/100X_raw/1.jpg",
+            "/photos/100%_raw-2/1.jpg",
+        ];
+        let records: Vec<PhotoHashRecord> = paths
+            .iter()
+            .enumerate()
+            .map(|(i, path)| hash_record(path, i as i64, 100, "0123456789abcdef"))
+            .collect();
+        repo.upsert_hashes_batch(&records, 1).await.unwrap();
+
+        let trip: Vec<String> = repo
+            .get_hashes_for_prefix("/photos/trip")
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|row| row.path)
+            .collect();
+        assert_eq!(trip, vec!["/photos/trip/1.jpg", "/photos/trip/sub/2.jpg"]);
+
+        let wildcard: Vec<String> = repo
+            .get_hashes_for_prefix("/photos/100%_raw")
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|row| row.path)
+            .collect();
+        assert_eq!(wildcard, vec!["/photos/100%_raw/1.jpg"]);
     }
 }

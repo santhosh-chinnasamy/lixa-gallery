@@ -35,6 +35,21 @@ pub trait FavouriteRepository: Send + Sync {
     async fn clear_favourites_by_prefix(&self, prefix: &str) -> Result<()>;
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PhotoHashRecord {
+    pub path: String,
+    pub mtime: i64,
+    pub size: i64,
+    pub dhash: String,
+}
+
+#[async_trait]
+pub trait PhotoHashRepository: Send + Sync {
+    async fn get_hashes_for_prefix(&self, prefix: &str) -> Result<Vec<PhotoHashRecord>>;
+    async fn upsert_hashes_batch(&self, records: &[PhotoHashRecord], updated_at: i64)
+        -> Result<()>;
+}
+
 #[async_trait]
 pub trait CullFlagRepository: Send + Sync {
     async fn set_flag(&self, path: &str, flag: CullFlag) -> Result<()>;

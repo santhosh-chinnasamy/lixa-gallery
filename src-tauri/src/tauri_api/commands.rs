@@ -3,7 +3,7 @@ use crate::tauri_api::state::AppState;
 use gallery_core::models::{
     ColorLabel, CullFlag, ExportFileType, ExportOptions, ExportPreset, ExportReport, Favourite,
     FavouriteFolderGroup, FolderNode, FolderScanResult, FolderStats, LoadingMode,
-    MoveRejectsEstimate, MoveRejectsReport, PhotoCullState, PhotoMarks, PhotoMetadata,
+    MoveRejectsEstimate, MoveRejectsReport, PhotoCullState, PhotoHash, PhotoMarks, PhotoMetadata,
     RejectDestination, Workspace,
 };
 use std::sync::atomic::Ordering;
@@ -538,4 +538,21 @@ pub async fn export_folder_xmp(
         .export_folder_xmp(&folder, naming.unwrap_or_default())
         .await
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn get_folder_hashes(
+    state: State<'_, AppState>,
+    folder: String,
+) -> Result<Vec<PhotoHash>, String> {
+    let roots = state.allowed_roots_snapshot();
+    let canonical_folder =
+        crate::asset_serve::validate_path_in_roots(std::path::Path::new(&folder), &roots)
+            .map_err(|status| format!("Folder is not inside an allowed root ({status})"))?;
+    let folder = canonical_folder.to_string_lossy().into_owned();
+    state
+        .hash
+        .get_folder_hashes(&folder, std::path::Path::new(&state.thumbnail_path))
+        .await
+        .map_err(|err| err.to_string())
 }

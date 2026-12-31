@@ -5,6 +5,7 @@ pub mod exif_info;
 pub mod formats;
 pub mod fs_ops;
 pub mod image;
+pub mod phash;
 pub mod raw_preview;
 pub mod thumbnail_cache;
 pub mod xmp;

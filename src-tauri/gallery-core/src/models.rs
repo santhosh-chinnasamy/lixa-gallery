@@ -217,6 +217,9 @@ pub struct ExifInfo {
     pub shutter: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub iso: Option<u32>,
+    /// Exposure compensation (`ExposureBiasValue`) in EV, e.g. `-1.0`, `0.0`, `1.5`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exposure_bias_ev: Option<f32>,
     /// Camera clock as written, with no timezone conversion.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub date: Option<String>,
@@ -243,6 +246,7 @@ impl ExifInfo {
             && self.aperture.is_none()
             && self.shutter.is_none()
             && self.iso.is_none()
+            && self.exposure_bias_ev.is_none()
             && self.date.is_none()
             && self.width.is_none()
             && self.height.is_none()
@@ -262,6 +266,7 @@ impl ExifInfo {
         take(&mut self.aperture, &other.aperture);
         take(&mut self.shutter, &other.shutter);
         take(&mut self.iso, &other.iso);
+        take(&mut self.exposure_bias_ev, &other.exposure_bias_ev);
         take(&mut self.date, &other.date);
         take(&mut self.captured_at, &other.captured_at);
         take(&mut self.captured_subsec, &other.captured_subsec);
@@ -339,6 +344,13 @@ pub struct FolderNode {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Favourite {
     pub path: String,
+}
+
+/// Perceptual 64-bit difference hash (16-char lowercase hex) for near-duplicate grouping.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhotoHash {
+    pub path: String,
+    pub dhash: String,
 }
 
 /// Pick / reject / unflagged for a single photo.
