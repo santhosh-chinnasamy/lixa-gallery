@@ -230,7 +230,7 @@
         <p class="text-sm font-medium text-muted-foreground">{exportStatus}</p>
       </div>
     {:else}
-      <div class="space-y-4 py-2">
+      <div class="min-w-0 space-y-4 py-2">
         <!-- Scope Selection -->
         <div class="space-y-2">
           <Label
@@ -347,7 +347,9 @@
         {/if}
 
         <!-- Output Settings -->
-        <div class="space-y-3 rounded-lg border border-border bg-muted/30 p-3">
+        <div
+          class="min-w-0 space-y-3 rounded-lg border border-border bg-muted/30 p-3"
+        >
           <div class="space-y-1.5">
             <Label
               class="text-xs font-semibold uppercase tracking-wider text-muted-foreground"

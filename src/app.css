@@ -34,11 +34,11 @@
     --fg: #1a1a1a;
     --fg-muted: #5c5c5c;
     --fg-faint: #666666;
-    --wb-accent: #8a6a3d;
+    --wb-accent: #6d502c;
     --wb-accent-fg: #ffffff;
     --pick: #1f1f1f;
     --pick-fg: #ffffff;
-    --focus-ring: 0 0 0 2px #f3f3f3, 0 0 0 4px #8a6a3d;
+    --focus-ring: 0 0 0 2px #f3f3f3, 0 0 0 4px #6d502c;
 
     /* Calibrated Hybrid tokens (light archival parity). */
     --lx-bg-app: #f3f3f3;
@@ -49,7 +49,7 @@
     --lx-fg-muted: #5c5c5c;
     --lx-fg-faint: #666666;
     --lx-border-strong: #80807b;
-    --lx-accent: #8a6a3d;
+    --lx-accent: #6d502c;
     --lx-accent-fg: #ffffff;
     --lx-pick: #1f1f1f;
     --lx-pick-fg: #ffffff;
@@ -72,7 +72,7 @@
     --border: 0 0% 81%;
     --input: 0 0% 81%;
 
-    --primary: 35 39% 39%;
+    --primary: 33 42% 30%;
     --primary-foreground: 0 0% 100%;
 
     --secondary: 0 0% 90%;
@@ -85,18 +85,18 @@
     --destructive: 0 56% 49%;
     --destructive-foreground: 0 0% 100%;
 
-    --ring: 35 39% 39%;
+    --ring: 33 42% 30%;
 
     --radius: 0.5rem;
 
     --sidebar: #ebebeb;
     --sidebar-foreground: #1a1a1a;
-    --sidebar-primary: #8a6a3d;
+    --sidebar-primary: #6d502c;
     --sidebar-primary-foreground: #ffffff;
     --sidebar-accent: #e0e0e0;
     --sidebar-accent-foreground: #1a1a1a;
     --sidebar-border: #80807b;
-    --sidebar-ring: #8a6a3d;
+    --sidebar-ring: #6d502c;
   }
 
   .dark {
