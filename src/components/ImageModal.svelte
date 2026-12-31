@@ -44,6 +44,7 @@
     zoomLabel,
     zoomTowardPoint,
   } from '$lib/viewerZoom';
+  import type { CompareMode } from '$lib/compareModel';
   import Filename from './Filename.svelte';
   import Flag from '@lucide/svelte/icons/flag';
   import CircleAlert from '@lucide/svelte/icons/circle-alert';
@@ -60,6 +61,10 @@
     selectedImage = $bindable(),
     onClose,
     photos: photosProp,
+    onPickStackWinner = undefined,
+    compareOpen = false,
+    stackContextByPath = undefined,
+    onOpenCompare = undefined,
     source = page.url.pathname === '/' || page.url.pathname === '/index.html'
       ? 'all'
       : 'favorites',
@@ -67,6 +72,18 @@
     selectedImage: PhotoMetadata | null;
     onClose: () => void;
     photos?: PhotoMetadata[];
+    onPickStackWinner?: (photo: PhotoMetadata) => { text: string } | null;
+    compareOpen?: boolean;
+    stackContextByPath?:
+      | ((photo: PhotoMetadata) => {
+          kind: 'burst' | 'duplicate' | 'bracket';
+          position: number;
+          total: number;
+        } | null)
+      | undefined;
+    onOpenCompare?:
+      | ((mode: CompareMode, photo: PhotoMetadata) => void)
+      | undefined;
     source?: 'all' | 'favorites';
   } = $props();
 
@@ -95,6 +112,11 @@
     selectedImage ? $photoMarks.get(selectedImage.path) : undefined,
   );
   const fileName = $derived(selectedImage?.metadata.name);
+  const currentStackContext = $derived(
+    selectedImage && stackContextByPath
+      ? stackContextByPath(selectedImage)
+      : null,
+  );
   let unreadableReason = $derived(
     selectedImage?.unreadable_reason?.trim() || null,
   );
@@ -116,6 +138,7 @@
     },
   );
   let preloadedFolder: string | null = null;
+  let lastSelectedPath: string | null = null;
 
   let showInfo = $state(false);
   let imageWidth = $state(0);
@@ -261,6 +284,7 @@
   }
 
   function handleKeydown(event: KeyboardEvent) {
+    if (compareOpen) return;
     if (!selectedImage || isSlideshowOpen) return;
     if (isTextEntry(event.target)) return;
     if (get(shortcutHelpOpen) || event.defaultPrevented) return;
@@ -325,6 +349,35 @@
       showNext();
       return;
     }
+    if (onOpenCompare && shortcutMatches(event, 'compare')) {
+      event.preventDefault();
+      event.stopPropagation();
+      onOpenCompare('compare', selectedImage);
+      return;
+    }
+    if (onOpenCompare && shortcutMatches(event, 'burst-duel')) {
+      event.preventDefault();
+      event.stopPropagation();
+      onOpenCompare('duel', selectedImage);
+      return;
+    }
+    if (onOpenCompare && shortcutMatches(event, 'four-up')) {
+      event.preventDefault();
+      event.stopPropagation();
+      onOpenCompare('fourup', selectedImage);
+      return;
+    }
+    if (shortcutMatches(event, 'pick-stack-winner')) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (onPickStackWinner) {
+        const result = onPickStackWinner(selectedImage);
+        if (result?.text) {
+          showMarksFeedback(result.text, null);
+        }
+      }
+      return;
+    }
     if (shortcutMatches(event, 'pick')) {
       event.preventDefault();
       event.stopPropagation();
@@ -360,6 +413,15 @@
       event.stopPropagation();
       onClose();
       return;
+    }
+  }
+
+  function pickStackWinnerFromHud() {
+    if (!selectedImage || !onPickStackWinner) return;
+    if (currentStackContext?.kind === 'bracket') return;
+    const result = onPickStackWinner(selectedImage);
+    if (result?.text) {
+      showMarksFeedback(result.text, null);
     }
   }
 
@@ -743,23 +805,50 @@
   }
 
   // Effects for reactivity
+  // Reset frame state only when the selected path actually changes. Source
+  // refreshes (grouping mode, background materialization) must not clear
+  // imageLoaded while viewerSrc stays the same, which would leave the
+  // blurred placeholder + spinner stuck forever.
   $effect(() => {
-    const open = selectedImage != null;
-    const folder = $currentFolder;
-    if (!open || folder !== preloadedFolder) {
-      preloadedImages.clear();
-      preloadedFolder = open ? folder : null;
-    }
-    if (selectedImage) {
-      imageLoaded = false;
-      imageError = false;
-      if (!untrack(() => zoomLocked)) {
-        resetZoom();
+    const path = selectedImage?.path ?? null;
+    if (path !== lastSelectedPath) {
+      if (path === null) {
+        lastSelectedPath = null;
+        preloadedImages.clear();
+        preloadedFolder = null;
+      } else {
+        lastSelectedPath = path;
+        imageLoaded = false;
+        imageError = false;
+        if (!untrack(() => zoomLocked)) {
+          resetZoom();
+        }
+        resetUITimer();
       }
-      preloadAdjacentImages();
-      resetUITimer();
     }
     return () => clearTimeout(uiTimeoutRef);
+  });
+
+  // Warm adjacent previews independently. Reading photoSource keeps this
+  // effect reactive to source updates without disturbing the visible frame.
+  $effect(() => {
+    const photo = selectedImage;
+    const folder = $currentFolder;
+    const source = photoSource;
+
+    if (!photo) {
+      if (preloadedFolder !== null) {
+        preloadedImages.clear();
+        preloadedFolder = null;
+      }
+      return;
+    }
+    if (folder !== preloadedFolder) {
+      preloadedImages.clear();
+      preloadedFolder = folder;
+    }
+    if (source.length === 0) return;
+    untrack(() => preloadAdjacentImages());
   });
 
   /** How long to stay on the decoded preview before loading the original. */
@@ -1336,6 +1425,13 @@
           {showInfo}
           onToggleInfo={toggleInfo}
           onStartSlideshow={() => (isSlideshowOpen = true)}
+          stackContext={currentStackContext}
+          onOpenCompareMode={onOpenCompare
+            ? (mode) => {
+                if (selectedImage) onOpenCompare(mode, selectedImage);
+              }
+            : undefined}
+          onPickStackWinnerFromHud={pickStackWinnerFromHud}
         />
 
         <div

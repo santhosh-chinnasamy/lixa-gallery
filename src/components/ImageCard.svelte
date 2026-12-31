@@ -15,6 +15,10 @@
   import Star from '@lucide/svelte/icons/star';
   import ImageOff from '@lucide/svelte/icons/image-off';
   import X from '@lucide/svelte/icons/x';
+  import Layers from '@lucide/svelte/icons/layers';
+  import Copy from '@lucide/svelte/icons/copy';
+  import Shield from '@lucide/svelte/icons/shield';
+  import { compactStackProgress } from '$lib/compareModel';
   import type { PhotoMetadata } from '../types/photo';
   import type { CullFlag } from '../lib/cull';
   import { t } from '$lib/i18n';
@@ -26,6 +30,13 @@
     galleryIndex = 0,
     handleImageClick,
     isVisible = true,
+    stackSize = 1,
+    stackKind = undefined,
+    stackExpanded = false,
+    stackPosition = 1,
+    stackPickedCount = 0,
+    stackRejectedCount = 0,
+    onToggleStack = undefined,
   }: {
     photo: PhotoMetadata;
     tabindex?: number;
@@ -33,6 +44,13 @@
     galleryIndex?: number;
     handleImageClick: (photo: PhotoMetadata) => void;
     isVisible?: boolean;
+    stackSize?: number;
+    stackKind?: 'burst' | 'bracket' | 'duplicate' | undefined;
+    stackExpanded?: boolean;
+    stackPosition?: number;
+    stackPickedCount?: number;
+    stackRejectedCount?: number;
+    onToggleStack?: (() => void) | undefined;
   } = $props();
 
   let flag = $derived<CullFlag>($cullFlags.get(photo.path) ?? 'unflagged');
@@ -42,6 +60,53 @@
   let fileName = $derived(photo.metadata.name);
   let showWholeFrame = $derived($gridFit === 'fit');
   let unreadableReason = $derived(photo.unreadable_reason?.trim() || null);
+  const progressText = $derived(
+    compactStackProgress(stackPickedCount, stackRejectedCount),
+  );
+  const stackProgressAria = $derived(
+    stackSize > 1
+      ? t('grouping.progressAria', {
+          picked: stackPickedCount,
+          rejected: stackRejectedCount,
+          unflagged: Math.max(
+            0,
+            stackSize - stackPickedCount - stackRejectedCount,
+          ),
+        })
+      : null,
+  );
+  const collapsedStackTitle = $derived.by(() => {
+    if (stackKind === 'bracket') {
+      return progressText
+        ? `${t('grouping.bracketProtected')} · ${progressText}`
+        : t('grouping.bracketProtected');
+    }
+    if (stackKind === 'duplicate') {
+      return progressText
+        ? `${t('grouping.duplicateTitle', { count: stackSize })} · ${progressText}`
+        : t('grouping.duplicateTitle', { count: stackSize });
+    }
+    return progressText
+      ? `${t('grouping.expandStack', { count: stackSize })} · ${progressText}`
+      : t('grouping.expandStack', { count: stackSize });
+  });
+  const collapsedStackAriaLabel = $derived.by(() => {
+    const base =
+      stackKind === 'duplicate'
+        ? t('grouping.duplicateTitle', { count: stackSize })
+        : stackKind === 'bracket'
+          ? t('grouping.bracketProtected')
+          : t('grouping.expandStack', { count: stackSize });
+    return progressText && stackProgressAria
+      ? `${base}, ${stackProgressAria}`
+      : base;
+  });
+  const expandedStackAriaLabel = $derived.by(() => {
+    const base = t('grouping.collapseStack');
+    return progressText && stackProgressAria
+      ? `${base}, ${stackProgressAria}`
+      : base;
+  });
 
   // Sync URL from disk path. Override only after a one-shot ensure.
   // Under http, never fall through to protocol URLs (gridThumbUrl returns null).
@@ -146,7 +211,9 @@
   class={`group relative cursor-pointer transition-colors duration-150 focus-visible:outline-none focus-visible:[box-shadow:var(--focus-ring)] ${
     isActive
       ? 'border-transparent ring-2 ring-primary ring-offset-2 ring-offset-background'
-      : 'hover:border-foreground/30'
+      : stackSize > 1 && !stackExpanded
+        ? 'ring-1 ring-border hover:border-foreground/30'
+        : 'hover:border-foreground/30'
   }`}
   {tabindex}
   data-gallery-index={galleryIndex}
@@ -228,6 +295,58 @@
         {/if}
       {/if}
     </div>
+
+    {#if stackSize > 1 && !stackExpanded}
+      <button
+        type="button"
+        class="absolute left-2 top-2 flex items-center gap-1 rounded bg-black/65 px-1.5 py-0.5 text-[10px] font-medium text-white backdrop-blur-sm transition-colors hover:bg-black/75 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--lx-accent)]"
+        onclick={(event) => {
+          event.stopPropagation();
+          onToggleStack?.();
+        }}
+        title={collapsedStackTitle}
+        aria-label={collapsedStackAriaLabel}
+      >
+        {#if stackKind === 'bracket'}
+          <Shield size={12} aria-hidden="true" />
+          <span class="tabular-nums"
+            >{t('grouping.bracketBadge', {
+              count: stackSize,
+            })}{#if progressText}
+              · {progressText}{/if}</span
+          >
+        {:else if stackKind === 'duplicate'}
+          <Copy size={12} aria-hidden="true" />
+          <span class="tabular-nums"
+            >{stackSize}{#if progressText}
+              · {progressText}{/if}</span
+          >
+        {:else}
+          <Layers size={12} aria-hidden="true" />
+          <span class="tabular-nums"
+            >{stackSize}{#if progressText}
+              · {progressText}{/if}</span
+          >
+        {/if}
+      </button>
+    {:else if stackSize > 1 && stackExpanded}
+      <button
+        type="button"
+        class="absolute left-2 top-2 flex items-center gap-1 rounded bg-black/65 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-white backdrop-blur-sm transition-colors hover:bg-black/75 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--lx-accent)]"
+        onclick={(event) => {
+          event.stopPropagation();
+          onToggleStack?.();
+        }}
+        title={t('grouping.stackPosition', {
+          position: stackPosition,
+          total: stackSize,
+        })}
+        aria-label={expandedStackAriaLabel}
+      >
+        {stackPosition}/{stackSize}{#if progressText}
+          · {progressText}{/if}
+      </button>
+    {/if}
 
     <button
       class={`absolute right-2 top-2 rounded-full p-2 shadow-md transition-opacity duration-150 ${

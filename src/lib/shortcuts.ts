@@ -6,9 +6,15 @@ export type ShortcutContext =
   | 'grid'
   | 'viewer'
   | 'slideshow'
+  | 'compare'
   | 'favourites';
 
-export type ShortcutLayer = 'slideshow' | 'viewer' | 'favourites' | 'grid';
+export type ShortcutLayer =
+  | 'slideshow'
+  | 'compare'
+  | 'viewer'
+  | 'favourites'
+  | 'grid';
 
 export interface Shortcut {
   id: string;
@@ -26,6 +32,36 @@ export const SHORTCUTS: readonly Shortcut[] = [
     detail: 'L and F do the same thing',
     chords: [['P'], ['L'], ['F']],
     contexts: ['grid', 'viewer', 'slideshow'],
+  },
+  {
+    id: 'toggle-stack',
+    label: 'Expand / collapse stack',
+    chords: [['G']],
+    contexts: ['grid'],
+  },
+  {
+    id: 'compare',
+    label: 'Compare side by side',
+    chords: [['C']],
+    contexts: ['grid', 'viewer'],
+  },
+  {
+    id: 'burst-duel',
+    label: 'Burst duel',
+    chords: [['D']],
+    contexts: ['grid', 'viewer'],
+  },
+  {
+    id: 'four-up',
+    label: '4-Up view',
+    chords: [['Q']],
+    contexts: ['grid', 'viewer'],
+  },
+  {
+    id: 'pick-stack-winner',
+    label: 'Pick & reject rest of stack',
+    chords: [['Shift', 'P']],
+    contexts: ['grid', 'viewer'],
   },
   {
     id: 'reject',
@@ -254,6 +290,7 @@ const CONTEXT_LABEL: Record<ShortcutContext, string> = {
   grid: 'Grid',
   viewer: 'Viewer',
   slideshow: 'Slideshow',
+  compare: 'Compare',
   favourites: 'Picks',
 };
 
@@ -304,7 +341,17 @@ export function labelFromKeyEvent(event: KeyboardEvent): ColorLabel | null {
 }
 
 const MATCHERS: Record<string, (event: KeyboardEvent) => boolean> = {
-  pick: (event) => plainKey(event, 'p', 'l', 'f'),
+  pick: (event) => !event.shiftKey && plainKey(event, 'p', 'l', 'f'),
+  'toggle-stack': (event) => !event.shiftKey && plainKey(event, 'g'),
+  compare: (event) => !event.shiftKey && plainKey(event, 'c'),
+  'burst-duel': (event) => !event.shiftKey && plainKey(event, 'd'),
+  'four-up': (event) => !event.shiftKey && plainKey(event, 'q'),
+  'pick-stack-winner': (event) =>
+    event.shiftKey &&
+    !event.metaKey &&
+    !event.ctrlKey &&
+    !event.altKey &&
+    event.key.toLowerCase() === 'p',
   reject: (event) => plainKey(event, 'x'),
   unflag: (event) => plainKey(event, 'u'),
   rate: (event) => ratingFromKeyEvent(event) !== null,
@@ -377,6 +424,7 @@ export const shortcutContext = writable<ShortcutContext>('app');
 
 const layerDepth: Record<ShortcutLayer, number> = {
   slideshow: 0,
+  compare: 0,
   viewer: 0,
   favourites: 0,
   grid: 0,
@@ -387,6 +435,7 @@ export function setShortcutLayer(layer: ShortcutLayer, active: boolean) {
   if (layerDepth[layer] < 0) layerDepth[layer] = 0;
 
   if (layerDepth.slideshow > 0) shortcutContext.set('slideshow');
+  else if (layerDepth.compare > 0) shortcutContext.set('compare');
   else if (layerDepth.viewer > 0) shortcutContext.set('viewer');
   else if (layerDepth.favourites > 0) shortcutContext.set('favourites');
   else if (layerDepth.grid > 0) shortcutContext.set('grid');
