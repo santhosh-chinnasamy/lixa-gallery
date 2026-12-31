@@ -1,6 +1,6 @@
 use services::{
     favourite_service::FavouriteService, gallery_service::GalleryService,
-    hash_service::HashService, xmp_service::XmpService,
+    hash_service::HashService, histogram_service::HistogramService, xmp_service::XmpService,
 };
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -11,6 +11,7 @@ pub struct AppState {
     pub gallery: GalleryService,
     pub favourite: FavouriteService,
     pub hash: HashService,
+    pub histogram: HistogramService,
     pub xmp: XmpService,
     pub thumbnail_path: String,
     /// Set by `cancel_export` and read between files. `begin_export` clears it

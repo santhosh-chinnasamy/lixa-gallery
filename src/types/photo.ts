@@ -103,6 +103,25 @@ export interface ExportFailure {
   reason: string;
 }
 
+/**
+ * Return value of `get_photo_histogram`.
+ *
+ * Bins are one entry per 8-bit value (`0..=255`) and the reported
+ * `width`/`height` describe the downscaled buffer that was analyzed, not the
+ * original file dimensions.
+ */
+export interface HistogramData {
+  r: number[];
+  g: number[];
+  b: number[];
+  luma: number[];
+  sample_count: number;
+  high_clip_pct: number;
+  low_clip_pct: number;
+  width: number;
+  height: number;
+}
+
 export interface ExportReport {
   copied: number;
   renamed: number;

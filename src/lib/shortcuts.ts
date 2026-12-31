@@ -191,6 +191,12 @@ export const SHORTCUTS: readonly Shortcut[] = [
     contexts: ['viewer', 'slideshow'],
   },
   {
+    id: 'toggle-clipping',
+    label: 'Toggle clipping overlay',
+    chords: [['J']],
+    contexts: ['viewer'],
+  },
+  {
     id: 'start-slideshow',
     label: 'Start slideshow',
     chords: [['S']],
@@ -381,6 +387,7 @@ const MATCHERS: Record<string, (event: KeyboardEvent) => boolean> = {
     (event.metaKey || event.ctrlKey) && !event.altKey && event.key === '0',
   'zoom-toggle': (event) => plainKey(event, 'z'),
   info: (event) => plainKey(event, 'i'),
+  'toggle-clipping': (event) => plainKey(event, 'j'),
   'start-slideshow': (event) => plainKey(event, 's'),
   'play-pause': (event) => plainKey(event, ' '),
   'slide-next': (event) => plainKey(event, 'ArrowRight', 'PageDown'),

@@ -8,6 +8,7 @@
   import ZoomOut from '@lucide/svelte/icons/zoom-out';
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
   import Info from '@lucide/svelte/icons/info';
+  import Contrast from '@lucide/svelte/icons/contrast';
   import Play from '@lucide/svelte/icons/play';
   import MoreHorizontal from '@lucide/svelte/icons/more-horizontal';
   import { t } from '$lib/i18n';
@@ -50,6 +51,8 @@
     colorLabel = null,
     showInfo,
     onToggleInfo,
+    showClipping = false,
+    onToggleClipping = undefined,
     onStartSlideshow,
     showUI = true,
     stackContext = null,
@@ -82,6 +85,8 @@
     colorLabel?: ColorLabel | null;
     showInfo: boolean;
     onToggleInfo: () => void;
+    showClipping?: boolean;
+    onToggleClipping?: (() => void) | undefined;
     onStartSlideshow?: () => void;
     showUI?: boolean;
     stackContext?: {
@@ -454,6 +459,19 @@
       >
         <Info size={15} />
       </button>
+
+      {#if onToggleClipping}
+        <button
+          type="button"
+          onclick={onToggleClipping}
+          class={cn(buttonClass, showClipping && activeButtonClass)}
+          aria-label={t('viewer.clipping')}
+          aria-pressed={showClipping}
+          title={t('viewer.clipping')}
+        >
+          <Contrast size={15} />
+        </button>
+      {/if}
 
       {#if onStartSlideshow}
         <div class="relative" bind:this={menuRoot}>
