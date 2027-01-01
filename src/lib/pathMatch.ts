@@ -78,6 +78,74 @@ export function buildBreadcrumbs(
   return crumbs;
 }
 
+export function shortenFolderPath(
+  fullPath: string,
+  options?: { rootPath?: string | null; maxLength?: number },
+): string {
+  if (!fullPath.trim()) return '';
+
+  const requestedMax = options?.maxLength;
+  const maxLength =
+    requestedMax !== undefined &&
+    Number.isFinite(requestedMax) &&
+    requestedMax > 0
+      ? Math.floor(requestedMax)
+      : 48;
+
+  const normalized = normalizePathForCompare(fullPath.trim());
+  if (!normalized) return '';
+
+  const rootPath = options?.rootPath?.trim() ?? '';
+  if (rootPath && isPathInsideFolder(normalized, rootPath)) {
+    const rootName = folderDisplayName(rootPath);
+    const normalizedRoot = normalizePathForCompare(rootPath);
+    let relative = '';
+    if (normalized !== normalizedRoot) {
+      relative = normalizedRoot.endsWith('/')
+        ? normalized.slice(normalizedRoot.length)
+        : normalized.slice(normalizedRoot.length + 1);
+      relative = relative.replace(/^\/+/, '');
+    }
+    const segments = relative.split('/').filter((part) => part !== '');
+    if (segments.length === 0) return rootName;
+
+    const prefix = rootName.endsWith('/') ? rootName : `${rootName}/`;
+    const joined = `${prefix}${segments.join('/')}`;
+    if (joined.length <= maxLength) return joined;
+
+    const lastTwo = segments.slice(-2).join('/');
+    const collapsedTwo = `${prefix}…/${lastTwo}`;
+    if (collapsedTwo.length <= maxLength) return collapsedTwo;
+
+    const lastSegment = segments[segments.length - 1];
+    return `${prefix}…/${lastSegment}`;
+  }
+
+  let shortened = normalized;
+  if (/^[A-Za-z]:\//.test(shortened)) {
+    shortened = shortened.replace(/^[A-Za-z]:\/Users\/[^/]+/i, '~');
+  } else {
+    shortened = shortened.replace(/^\/(?:home|Users)\/[^/]+/, '~');
+  }
+
+  if (shortened.length <= maxLength) return shortened;
+
+  const segments = shortened.split('/').filter((part) => part !== '');
+  if (segments.length === 0) return shortened;
+  const lastTwo = segments.slice(-2).join('/');
+  const lastSegment = segments[segments.length - 1];
+
+  if (shortened.startsWith('~/')) {
+    const collapsedTwo = `~/…/${lastTwo}`;
+    if (collapsedTwo.length <= maxLength) return collapsedTwo;
+    return `~/…/${lastSegment}`;
+  }
+
+  const collapsedTwo = `…/${lastTwo}`;
+  if (collapsedTwo.length <= maxLength) return collapsedTwo;
+  return `…/${lastSegment}`;
+}
+
 export function folderDisplayName(folderPath: string): string {
   const trimmed = folderPath.trim();
   if (!trimmed) return trimmed;

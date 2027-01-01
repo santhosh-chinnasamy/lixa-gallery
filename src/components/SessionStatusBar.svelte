@@ -4,6 +4,7 @@
     photos,
     cullFlags,
     currentFolder,
+    folderTree,
     autoAdvance,
     groupingMode,
     groupingStats,
@@ -20,6 +21,7 @@
   import Copy from '@lucide/svelte/icons/copy';
   import ChevronUp from '@lucide/svelte/icons/chevron-up';
   import { t, tp } from '$lib/i18n';
+  import { shortenFolderPath } from '../lib/pathMatch';
 
   let copied = $state(false);
   let copyTimer: ReturnType<typeof setTimeout> | undefined;
@@ -27,6 +29,12 @@
   let groupingRoot = $state<HTMLElement | null>(null);
 
   const total = $derived($photos.length);
+
+  const displayedFolderPath = $derived(
+    shortenFolderPath($currentFolder ?? '', {
+      rootPath: $folderTree?.path ?? null,
+    }),
+  );
 
   const burstTotal = $derived(
     $groupingStats.burstStackCount + $groupingStats.bracketCount,
@@ -132,7 +140,7 @@
     {#if copied}
       <span class="shrink-0">{t('statusBar.copied')}</span>
     {:else}
-      <span class="truncate">{$currentFolder ?? ''}</span>
+      <span class="truncate">{displayedFolderPath}</span>
     {/if}
   </button>
 

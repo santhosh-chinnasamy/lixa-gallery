@@ -1,12 +1,25 @@
+export interface FolderEntryStats {
+  frame_count: number;
+  file_count: number;
+  total_bytes: number;
+  pair_count: number;
+  heic_count: number;
+  updated_at: number;
+}
+
 export interface FolderTreeNode {
   name: string;
   path: string;
   children: FolderTreeNode[];
+  has_children?: boolean;
+  stats?: FolderEntryStats;
 }
 
 export interface SubfolderEntry {
   name: string;
   path: string;
+  has_children?: boolean;
+  stats?: FolderEntryStats;
 }
 
 export function normalizeFolderPath(path: string): string {
@@ -35,7 +48,12 @@ export function immediateSubfolders(
   const node = findNode(tree, normalizeFolderPath(currentPath));
   if (!node) return [];
   return node.children
-    .map((child) => ({ name: child.name, path: child.path }))
+    .map((child) => {
+      const entry: SubfolderEntry = { name: child.name, path: child.path };
+      if (child.stats) entry.stats = child.stats;
+      if (child.has_children) entry.has_children = true;
+      return entry;
+    })
     .sort((a, b) =>
       a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }),
     );

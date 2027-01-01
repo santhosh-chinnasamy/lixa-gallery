@@ -13,7 +13,10 @@
     type AppliedSort,
   } from '$lib/photoOrder';
   import { createVirtualizer } from '@tanstack/svelte-virtual';
+  import { invoke } from '@tauri-apps/api/core';
+  import { formatBytesCompact } from '$lib/formatBytes';
   import { immediateSubfolders } from '$lib/folderEmptyState';
+  import { summarizeSubfolderProgress } from '$lib/recentSessions';
   import { GRID_CELL_PADDING_PX, computeGridLayout } from '$lib/gridLayout';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { get } from 'svelte/store';
@@ -38,6 +41,8 @@
     photoHashesLoading,
     stacksOnly,
     groupingStats,
+    updateFolderNodeStats,
+    type FolderStats,
   } from '../stores/galleryStore';
   import { toasts } from '../stores/toastStore';
   import { t, tp } from '$lib/i18n';
@@ -110,6 +115,67 @@
   const rowHeight = $derived(gridLayout.rowHeight);
 
   let subfolders = $derived(immediateSubfolders($folderTree, $currentFolder));
+
+  const subfolderPathsKey = $derived(
+    subfolders.map((folder) => folder.path).join('\n'),
+  );
+  const folderTreeRootPath = $derived(
+    $folderTree?.path ?? $currentFolder ?? null,
+  );
+  let refreshingSubfolderPaths = $state<ReadonlySet<string>>(new Set());
+
+  // Sequentially refresh missing stats for immediate subfolders of an empty
+  // parent so cards populate one by one without bursting SD/NAS reads. The
+  // tracked dependencies are primitive path keys, so a stats update (which
+  // changes the tree but not the paths) does not cancel the in-flight loop.
+  $effect(() => {
+    const folderKey = $currentFolder ?? '';
+    const pathsKey = subfolderPathsKey;
+    const rootPath = folderTreeRootPath;
+    if (embedded || fromFavourites) return;
+    if (photoList.length !== 0) return;
+    if (!folderKey || !pathsKey || !rootPath) return;
+
+    const foldersSnapshot = untrack(() => subfolders);
+    const missing = foldersSnapshot.filter((folder) => !folder.stats);
+    if (missing.length === 0) return;
+
+    let cancelled = false;
+    const setRefreshing = (folderPath: string, active: boolean) => {
+      untrack(() => {
+        const next = new Set(refreshingSubfolderPaths);
+        if (active) next.add(folderPath);
+        else next.delete(folderPath);
+        refreshingSubfolderPaths = next;
+      });
+    };
+
+    void (async () => {
+      for (const folder of missing) {
+        if (cancelled) break;
+        setRefreshing(folder.path, true);
+        try {
+          const stats = await invoke<FolderStats>('refresh_folder_stats', {
+            rootPath,
+            folderPath: folder.path,
+          });
+          if (cancelled) break;
+          if (stats) updateFolderNodeStats(folder.path, stats);
+        } catch {
+          // Background counting is best-effort; keep other cards loading.
+        } finally {
+          setRefreshing(folder.path, false);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      untrack(() => {
+        refreshingSubfolderPaths = new Set();
+      });
+    };
+  });
 
   onMount(() => {
     void photoMarks.initialize();
@@ -877,26 +943,115 @@
               </div>
               <div class="space-y-2">
                 {#each subfolders as folder (folder.path)}
+                  {@const progress = folder.stats
+                    ? summarizeSubfolderProgress(
+                        folder.path,
+                        folder.stats.frame_count,
+                        $cullFlags,
+                      )
+                    : null}
                   <button
                     type="button"
-                    class="group flex w-full items-center justify-between rounded-xl border bg-background p-4 text-left transition-all hover:border-border hover:bg-accent"
+                    class="group flex w-full flex-col gap-1.5 rounded-lg border border-border bg-card px-3 py-2.5 text-left text-card-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
                     onclick={() => loadSubfolder(folder.path)}
                   >
-                    <span class="flex min-w-0 items-center gap-3">
-                      <FolderIcon
-                        size={18}
-                        class="shrink-0 text-muted-foreground"
-                      />
-                      <span
-                        class="truncate text-sm font-medium text-foreground"
-                      >
-                        {folder.name}
+                    <span
+                      class="flex w-full items-center justify-between gap-3"
+                    >
+                      <span class="flex min-w-0 items-center gap-2">
+                        <FolderIcon
+                          size={18}
+                          class="shrink-0 text-muted-foreground"
+                        />
+                        <span
+                          class="truncate text-sm font-medium text-foreground"
+                        >
+                          {folder.name}
+                        </span>
                       </span>
+                      <ChevronRightIcon
+                        size={18}
+                        class="shrink-0 text-muted-foreground transition-transform group-hover:translate-x-1"
+                      />
                     </span>
-                    <ChevronRightIcon
-                      size={18}
-                      class="shrink-0 text-muted-foreground transition-transform group-hover:translate-x-1"
-                    />
+                    {#if folder.stats}
+                      {#if folder.stats.frame_count === 0 && folder.has_children}
+                        <span class="text-xs text-muted-foreground">
+                          {t('home.openToCountSubfolders')}
+                        </span>
+                      {:else}
+                        <span
+                          class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground"
+                        >
+                          <span>
+                            {tp(
+                              folder.stats.frame_count,
+                              'home.frameCount.one',
+                              'home.frameCount.other',
+                            )}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span>
+                            {tp(
+                              folder.stats.file_count,
+                              'home.fileCount.one',
+                              'home.fileCount.other',
+                            )}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span class="tabular-nums">
+                            {formatBytesCompact(folder.stats.total_bytes)}
+                          </span>
+                          {#if folder.stats.pair_count > 0}
+                            <span aria-hidden="true">·</span>
+                            <span>
+                              {t('home.pairCount', {
+                                count: folder.stats.pair_count,
+                              })}
+                            </span>
+                          {/if}
+                          {#if folder.stats.heic_count > 0}
+                            <span aria-hidden="true">·</span>
+                            <span>
+                              {t('home.heicCount', {
+                                count: folder.stats.heic_count,
+                              })}
+                            </span>
+                          {/if}
+                        </span>
+                      {/if}
+                    {:else if refreshingSubfolderPaths.has(folder.path)}
+                      <span class="text-xs text-muted-foreground">
+                        {t('folder.counting')}
+                      </span>
+                    {/if}
+                    {#if folder.stats && folder.stats.frame_count > 0 && progress}
+                      <span
+                        class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground"
+                      >
+                        <span class="tabular-nums">
+                          {t('home.picksCount', { count: progress.picks })}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span class="tabular-nums">
+                          {t('home.rejectsCount', {
+                            count: progress.rejects,
+                          })}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span class="tabular-nums">
+                          {t('home.unflaggedCount', {
+                            count: progress.unflagged,
+                          })}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span class="font-medium tabular-nums text-foreground">
+                          {t('home.culledPercent', {
+                            percent: progress.culledPercent ?? 0,
+                          })}
+                        </span>
+                      </span>
+                    {/if}
                   </button>
                 {/each}
               </div>

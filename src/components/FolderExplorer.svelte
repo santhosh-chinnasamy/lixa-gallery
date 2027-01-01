@@ -81,6 +81,13 @@
           <Folder size={16} class="shrink-0 text-muted-foreground/70" />
         {/if}
         <span class="truncate">{node.name}</span>
+        {#if node.stats && node.stats.frame_count > 0}
+          <span
+            class="ml-auto shrink-0 text-[11px] tabular-nums text-muted-foreground"
+          >
+            {node.stats.frame_count}
+          </span>
+        {/if}
       </button>
     </div>
 

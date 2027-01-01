@@ -8,7 +8,7 @@
   import { getSession } from '../lib/sessionState';
   import {
     fetchRecentFolderSummaries,
-    formatTotalBytesGb,
+    formatTotalBytes,
     summarizeSessionCounts,
     type RecentFolderSummary,
   } from '../lib/recentSessions';
@@ -132,41 +132,57 @@
               </span>
 
               {#if summary?.has_stats}
-                <span
-                  class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground"
-                >
-                  <span>
-                    {tp(
-                      summary.frame_count,
-                      'home.frameCount.one',
-                      'home.frameCount.other',
-                    )}
+                {#if summary.frame_count === 0 && (summary.subfolder_count ?? 0) === 0}
+                  <span class="text-xs text-muted-foreground">
+                    {t('home.openToCountSubfolders')}
                   </span>
-                  <span aria-hidden="true">·</span>
-                  <span>
-                    {tp(
-                      summary.file_count,
-                      'home.fileCount.one',
-                      'home.fileCount.other',
-                    )}
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span class="tabular-nums">
-                    {formatTotalBytesGb(summary.total_bytes)}
-                  </span>
-                  {#if summary.pair_count > 0}
+                {:else}
+                  <span
+                    class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground"
+                  >
+                    <span>
+                      {tp(
+                        summary.frame_count,
+                        'home.frameCount.one',
+                        'home.frameCount.other',
+                      )}
+                    </span>
                     <span aria-hidden="true">·</span>
                     <span>
-                      {t('home.pairCount', { count: summary.pair_count })}
+                      {tp(
+                        summary.file_count,
+                        'home.fileCount.one',
+                        'home.fileCount.other',
+                      )}
                     </span>
-                  {/if}
-                  {#if summary.heic_count > 0}
                     <span aria-hidden="true">·</span>
-                    <span>
-                      {t('home.heicCount', { count: summary.heic_count })}
+                    <span class="tabular-nums">
+                      {formatTotalBytes(summary.total_bytes)}
                     </span>
-                  {/if}
-                </span>
+                    {#if (summary.subfolder_count ?? 0) > 0}
+                      <span aria-hidden="true">·</span>
+                      <span>
+                        {tp(
+                          summary.subfolder_count ?? 0,
+                          'home.subfolderCount.one',
+                          'home.subfolderCount.other',
+                        )}
+                      </span>
+                    {/if}
+                    {#if summary.pair_count > 0}
+                      <span aria-hidden="true">·</span>
+                      <span>
+                        {t('home.pairCount', { count: summary.pair_count })}
+                      </span>
+                    {/if}
+                    {#if summary.heic_count > 0}
+                      <span aria-hidden="true">·</span>
+                      <span>
+                        {t('home.heicCount', { count: summary.heic_count })}
+                      </span>
+                    {/if}
+                  </span>
+                {/if}
               {/if}
 
               {#if session}

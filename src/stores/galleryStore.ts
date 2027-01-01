@@ -1010,6 +1010,34 @@ function findFolder(node: FolderNode, path: string): FolderNode | null {
   return null;
 }
 
+function updateNodeFolderStats(
+  node: FolderNode,
+  folderPath: string,
+  stats: FolderStats,
+): FolderNode {
+  if (node.path === folderPath) {
+    return { ...node, stats };
+  }
+  let changed = false;
+  const nextChildren = node.children.map((child) => {
+    const next = updateNodeFolderStats(child, folderPath, stats);
+    if (next !== child) changed = true;
+    return next;
+  });
+  if (!changed) return node;
+  return { ...node, children: nextChildren };
+}
+
+/** Immutably set `stats` on the matching node in `folderTree`. */
+export function updateFolderNodeStats(
+  folderPath: string,
+  stats: FolderStats,
+): void {
+  folderTree.update((current) =>
+    current ? updateNodeFolderStats(current, folderPath, stats) : current,
+  );
+}
+
 function attachFolderChildren(
   node: FolderNode,
   path: string,
