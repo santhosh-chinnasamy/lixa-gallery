@@ -10,6 +10,7 @@ import {
   nextSlotIndex,
   normalizedPanToOffset,
   offsetToNormalizedPan,
+  zoomPanTowardPoint,
 } from '../src/lib/compareModel.ts';
 import type { PhotoGroup } from '../src/lib/photoGroups.ts';
 import type { PhotoMetadata } from '../src/types/photo.ts';
@@ -334,6 +335,163 @@ test('normalizedPanToOffset avoids negative zero', () => {
   assert.equal(Object.is(offset.offsetX, -0), false);
   assert.equal(Object.is(offset.offsetY, -0), false);
   assert.deepEqual(offset, { offsetX: 0, offsetY: 0 });
+});
+
+test('zoomPanTowardPoint keeps pan at origin for a center pointer', () => {
+  const pan = zoomPanTowardPoint(
+    1,
+    3,
+    { x: 0, y: 0 },
+    1000,
+    1000,
+    1000,
+    1000,
+    0,
+    0,
+  );
+  assert.deepEqual(pan, { x: 0, y: 0 });
+});
+
+test('zoomPanTowardPoint shifts pan toward +1 for a top-left corner pointer', () => {
+  // Top-left corner is (-boxW/2, -boxH/2) relative to the center. Zooming
+  // toward it moves the image right/down so that corner stays anchored.
+  const pan = zoomPanTowardPoint(
+    1,
+    2,
+    { x: 0, y: 0 },
+    1000,
+    1000,
+    1000,
+    1000,
+    -500,
+    -500,
+  );
+  assert.ok(pan.x > 0);
+  assert.ok(pan.y > 0);
+});
+
+test('zoomPanTowardPoint shifts pan toward -1 for a bottom-right corner pointer', () => {
+  const pan = zoomPanTowardPoint(
+    1,
+    2,
+    { x: 0, y: 0 },
+    1000,
+    1000,
+    1000,
+    1000,
+    500,
+    500,
+  );
+  assert.ok(pan.x < 0);
+  assert.ok(pan.y < 0);
+});
+
+test('zoomPanTowardPoint clamps within [-1, 1] for extreme pointer offsets', () => {
+  const pan = zoomPanTowardPoint(
+    1,
+    4,
+    { x: 0.9, y: -0.9 },
+    1000,
+    800,
+    1000,
+    800,
+    10000,
+    -10000,
+  );
+  assert.ok(pan.x >= -1 && pan.x <= 1);
+  assert.ok(pan.y >= -1 && pan.y <= 1);
+
+  const opposite = zoomPanTowardPoint(
+    1,
+    4,
+    { x: -0.9, y: 0.9 },
+    1000,
+    800,
+    1000,
+    800,
+    -10000,
+    10000,
+  );
+  assert.ok(opposite.x >= -1 && opposite.x <= 1);
+  assert.ok(opposite.y >= -1 && opposite.y <= 1);
+});
+
+test('zoomPanTowardPoint returns origin when target scale or dimensions are invalid', () => {
+  const currentPan = { x: 0.5, y: -0.5 };
+  assert.deepEqual(
+    zoomPanTowardPoint(2, 1, currentPan, 1000, 1000, 1000, 1000, 100, 100),
+    { x: 0, y: 0 },
+  );
+  assert.deepEqual(
+    zoomPanTowardPoint(2, 1.001, currentPan, 1000, 1000, 1000, 1000, 100, 100),
+    { x: 0, y: 0 },
+  );
+  assert.deepEqual(
+    zoomPanTowardPoint(1, 2, currentPan, 0, 1000, 1000, 1000, 100, 100),
+    { x: 0, y: 0 },
+  );
+  assert.deepEqual(
+    zoomPanTowardPoint(1, 2, currentPan, 1000, 0, 1000, 1000, 100, 100),
+    { x: 0, y: 0 },
+  );
+  assert.deepEqual(
+    zoomPanTowardPoint(1, 2, currentPan, 1000, 1000, 0, 1000, 100, 100),
+    { x: 0, y: 0 },
+  );
+  assert.deepEqual(
+    zoomPanTowardPoint(1, 2, currentPan, 1000, 1000, 1000, 0, 100, 100),
+    { x: 0, y: 0 },
+  );
+});
+
+test('zoomPanTowardPoint preserves the prior pan anchor on incremental wheel zoom', () => {
+  const renderedW = 2000;
+  const renderedH = 1000;
+  const boxW = 1000;
+  const boxH = 1000;
+  const currentScale = 2;
+  const targetScale = 2.2;
+  const currentPan = { x: 0.2, y: -0.2 };
+  const pointerRelX = 100;
+  const pointerRelY = 50;
+
+  const before = normalizedPanToOffset(
+    currentPan,
+    renderedW,
+    renderedH,
+    currentScale,
+    boxW,
+    boxH,
+  );
+  const localX = (pointerRelX - before.offsetX) / currentScale;
+  const localY = (pointerRelY - before.offsetY) / currentScale;
+
+  const nextPan = zoomPanTowardPoint(
+    currentScale,
+    targetScale,
+    currentPan,
+    renderedW,
+    renderedH,
+    boxW,
+    boxH,
+    pointerRelX,
+    pointerRelY,
+  );
+  const after = normalizedPanToOffset(
+    nextPan,
+    renderedW,
+    renderedH,
+    targetScale,
+    boxW,
+    boxH,
+  );
+
+  assert.ok(
+    Math.abs(after.offsetX + localX * targetScale - pointerRelX) < 1e-9,
+  );
+  assert.ok(
+    Math.abs(after.offsetY + localY * targetScale - pointerRelY) < 1e-9,
+  );
 });
 
 test('buildFourUpPage handles empty members safely', () => {

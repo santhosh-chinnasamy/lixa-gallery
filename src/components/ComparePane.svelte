@@ -9,6 +9,7 @@
     formatCompactSize,
     normalizedPanToOffset,
     offsetToNormalizedPan,
+    zoomPanTowardPoint,
     type NormalizedPan,
   } from '$lib/compareModel';
   import { gridThumbUrl } from '$lib/gridThumbUrl';
@@ -60,6 +61,7 @@
   } = $props();
 
   let paneEl = $state<HTMLDivElement | null>(null);
+  let stageEl = $state<HTMLDivElement | null>(null);
   let boxW = $state(0);
   let boxH = $state(0);
   let naturalW = $state(0);
@@ -69,6 +71,8 @@
   let imageError = $state(false);
 
   let dragging = $state(false);
+  let pointerRelX = $state(0);
+  let pointerRelY = $state(0);
   let dragPointerId: number | null = null;
   let dragStartX = 0;
   let dragStartY = 0;
@@ -203,15 +207,62 @@
     paneEl?.focus();
   }
 
-  export function toggleOneToOne() {
-    if (!allowZoom) return;
-    if (effectiveScale > 1.001) {
+  function pointerRelFromEvent(event: { clientX: number; clientY: number }): {
+    relX: number;
+    relY: number;
+  } {
+    const el = stageEl;
+    if (!el) return { relX: pointerRelX, relY: pointerRelY };
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) {
+      return { relX: pointerRelX, relY: pointerRelY };
+    }
+    return {
+      relX: event.clientX - (rect.left + rect.width / 2),
+      relY: event.clientY - (rect.top + rect.height / 2),
+    };
+  }
+
+  function updatePointerFromClient(clientX: number, clientY: number) {
+    const { relX, relY } = pointerRelFromEvent({ clientX, clientY });
+    pointerRelX = relX;
+    pointerRelY = relY;
+  }
+
+  function applyZoom(
+    targetScale: number,
+    isOneToOne: boolean,
+    relX: number,
+    relY: number,
+  ) {
+    if (targetScale <= 1.001) {
       onZoomChange?.(1);
       onPanChange?.({ x: 0, y: 0 });
       return;
     }
+    const nextPan = zoomPanTowardPoint(
+      effectiveScale,
+      targetScale,
+      normalizedPan,
+      renderedW,
+      renderedH,
+      boxW,
+      boxH,
+      relX,
+      relY,
+    );
+    onZoomChange?.(targetScale, isOneToOne);
+    onPanChange?.(nextPan);
+  }
+
+  export function toggleOneToOne() {
+    if (!allowZoom) return;
+    if (effectiveScale > 1.001) {
+      applyZoom(1, false, pointerRelX, pointerRelY);
+      return;
+    }
     if (oneToOneScale <= 1.001) return;
-    onZoomChange?.(oneToOneScale, true);
+    applyZoom(oneToOneScale, true, pointerRelX, pointerRelY);
   }
 
   function handleDoubleClick(event: MouseEvent) {
@@ -221,6 +272,7 @@
       return;
     }
     event.preventDefault();
+    updatePointerFromClient(event.clientX, event.clientY);
     toggleOneToOne();
   }
 
@@ -230,12 +282,15 @@
     const factor = event.deltaY < 0 ? 1.1 : 1 / 1.1;
     const next = Math.max(1, Math.min(maxZoom, effectiveScale * factor));
     if (Math.abs(next - effectiveScale) < 0.0001) return;
-    if (next <= 1.001) {
-      onZoomChange?.(1);
-      onPanChange?.({ x: 0, y: 0 });
-      return;
-    }
-    onZoomChange?.(next, Math.abs(next - oneToOneScale) < 0.01);
+    const { relX, relY } = pointerRelFromEvent(event);
+    pointerRelX = relX;
+    pointerRelY = relY;
+    applyZoom(next, Math.abs(next - oneToOneScale) < 0.01, relX, relY);
+  }
+
+  function handlePointerLeave() {
+    pointerRelX = 0;
+    pointerRelY = 0;
   }
 
   function handlePointerDown(event: PointerEvent) {
@@ -262,6 +317,7 @@
   }
 
   function handlePointerMove(event: PointerEvent) {
+    updatePointerFromClient(event.clientX, event.clientY);
     if (!dragging || event.pointerId !== dragPointerId) return;
     const dx = event.clientX - dragStartX;
     const dy = event.clientY - dragStartY;
@@ -420,6 +476,7 @@
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <div
+    bind:this={stageEl}
     bind:clientWidth={boxW}
     bind:clientHeight={boxH}
     class={`relative flex min-h-0 flex-1 select-none items-center justify-center overflow-hidden bg-[var(--lx-bg-well)] ${
@@ -434,6 +491,7 @@
     onpointermove={handlePointerMove}
     onpointerup={endDrag}
     onpointercancel={endDrag}
+    onpointerleave={handlePointerLeave}
     ondblclick={handleDoubleClick}
   >
     {#if unreadableReason}
