@@ -341,6 +341,8 @@ pub struct RecentFolderSummary {
     pub total_bytes: u64,
     pub pair_count: u64,
     pub heic_count: u64,
+    #[serde(default)]
+    pub subfolder_count: u64,
     pub free_space_bytes: Option<u64>,
     pub free_space_label: Option<String>,
 }

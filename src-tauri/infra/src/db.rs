@@ -102,19 +102,28 @@ impl FolderPrefixFilter {
     }
 
     fn apply(self, qb: &mut QueryBuilder<'_, Sqlite>) {
+        self.apply_to(qb, "path");
+    }
+
+    fn apply_to(self, qb: &mut QueryBuilder<'_, Sqlite>, column: &str) {
         match self {
             Self::All => {
                 qb.push("1 = 1");
             }
             Self::Like(pattern) => {
-                qb.push("path LIKE ")
+                qb.push(column)
+                    .push(" LIKE ")
                     .push_bind(pattern)
                     .push(" ESCAPE '\\'");
             }
             Self::ExactOrLike { exact, pattern } => {
-                qb.push("(path = ")
+                qb.push("(")
+                    .push(column)
+                    .push(" = ")
                     .push_bind(exact)
-                    .push(" OR path LIKE ")
+                    .push(" OR ")
+                    .push(column)
+                    .push(" LIKE ")
                     .push_bind(pattern)
                     .push(" ESCAPE '\\')");
             }
@@ -868,6 +877,33 @@ impl FolderStatsRepository for SqliteFolderStatsRepository {
 
         Ok(result)
     }
+
+    async fn get_folder_stats_subtree(
+        &self,
+        root_path: &str,
+    ) -> Result<std::collections::HashMap<String, FolderStats>> {
+        let filter = FolderPrefixFilter::for_path(root_path);
+        let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(
+            "SELECT folder_path, frame_count, file_count, total_bytes, pair_count, heic_count, updated_at
+             FROM folder_stats
+             WHERE ",
+        );
+        filter.apply_to(&mut qb, "folder_path");
+        qb.push(" ORDER BY (root_path = ")
+            .push_bind(root_path)
+            .push(") DESC, updated_at DESC");
+
+        let rows = qb.build().fetch_all(&self.pool).await.map_err(db_err)?;
+        let mut result = std::collections::HashMap::new();
+        for row in &rows {
+            let folder_path: String = row.get("folder_path");
+            result
+                .entry(folder_path)
+                .or_insert_with(|| read_folder_stats(row));
+        }
+
+        Ok(result)
+    }
 }
 
 pub struct SqlitePhotoHashRepository {
@@ -1605,6 +1641,125 @@ mod tests {
             .await
             .unwrap()
             .is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_folder_stats_subtree_matches_boundaries_and_dedupes() {
+        let pool = setup_test_db().await;
+        let repo = SqliteFolderStatsRepository::new(pool);
+
+        let stats = |frame_count: u64, total_bytes: u64, updated_at: i64| FolderStats {
+            frame_count,
+            file_count: frame_count + 1,
+            total_bytes,
+            pair_count: 1,
+            heic_count: 2,
+            updated_at,
+        };
+
+        // Root plus nested descendants are included; a sibling prefix is not.
+        repo.upsert_folder_stats("/tmp/shoot", "/tmp/shoot", &stats(1, 100, 10))
+            .await
+            .unwrap();
+        repo.upsert_folder_stats("/tmp/shoot", "/tmp/shoot/a", &stats(2, 200, 20))
+            .await
+            .unwrap();
+        repo.upsert_folder_stats("/tmp/shoot", "/tmp/shoot/a/b", &stats(3, 300, 30))
+            .await
+            .unwrap();
+        repo.upsert_folder_stats("/tmp/shoot", "/tmp/shoot-2", &stats(9, 900, 99))
+            .await
+            .unwrap();
+        repo.upsert_folder_stats("/tmp/shoot", "/tmp/shoot-2/a", &stats(9, 900, 99))
+            .await
+            .unwrap();
+
+        let subtree = repo.get_folder_stats_subtree("/tmp/shoot").await.unwrap();
+        assert_eq!(subtree.len(), 3);
+        assert_eq!(subtree["/tmp/shoot"], stats(1, 100, 10));
+        assert_eq!(subtree["/tmp/shoot/a"], stats(2, 200, 20));
+        assert_eq!(subtree["/tmp/shoot/a/b"], stats(3, 300, 30));
+        assert!(!subtree.contains_key("/tmp/shoot-2"));
+        assert!(!subtree.contains_key("/tmp/shoot-2/a"));
+
+        // LIKE wildcards (`%`, `_`) and backslashes are matched literally.
+        repo.upsert_folder_stats("/tmp/wild", "/tmp/100%_a", &stats(4, 400, 40))
+            .await
+            .unwrap();
+        repo.upsert_folder_stats("/tmp/wild", "/tmp/100%_a/day", &stats(5, 500, 50))
+            .await
+            .unwrap();
+        repo.upsert_folder_stats("/tmp/wild", "/tmp/100X_a/day", &stats(9, 900, 99))
+            .await
+            .unwrap();
+        repo.upsert_folder_stats("/tmp/wild", "/tmp/100%Xa/day", &stats(9, 900, 99))
+            .await
+            .unwrap();
+
+        let wildcard = repo.get_folder_stats_subtree("/tmp/100%_a").await.unwrap();
+        assert_eq!(wildcard.len(), 2);
+        assert_eq!(wildcard["/tmp/100%_a"], stats(4, 400, 40));
+        assert_eq!(wildcard["/tmp/100%_a/day"], stats(5, 500, 50));
+        assert!(!wildcard.contains_key("/tmp/100X_a/day"));
+        assert!(!wildcard.contains_key("/tmp/100%Xa/day"));
+
+        repo.upsert_folder_stats("/tmp/wild", "/tmp/a\\b", &stats(6, 600, 60))
+            .await
+            .unwrap();
+        repo.upsert_folder_stats("/tmp/wild", "/tmp/a\\b/day", &stats(7, 700, 70))
+            .await
+            .unwrap();
+        repo.upsert_folder_stats("/tmp/wild", "/tmp/ab/day", &stats(9, 900, 99))
+            .await
+            .unwrap();
+
+        let escaped = repo.get_folder_stats_subtree("/tmp/a\\b").await.unwrap();
+        assert_eq!(escaped.len(), 2);
+        assert_eq!(escaped["/tmp/a\\b"], stats(6, 600, 60));
+        assert_eq!(escaped["/tmp/a\\b/day"], stats(7, 700, 70));
+        assert!(!escaped.contains_key("/tmp/ab/day"));
+
+        // Duplicate folder_path rows under different roots prefer the requested
+        // root even when another root has a newer row.
+        repo.upsert_folder_stats("/tmp/dedup", "/tmp/dedup", &stats(1, 100, 10))
+            .await
+            .unwrap();
+        repo.upsert_folder_stats("/other-root", "/tmp/dedup", &stats(2, 200, 30))
+            .await
+            .unwrap();
+        repo.upsert_folder_stats("/tmp/dedup", "/tmp/dedup/day1", &stats(4, 400, 5))
+            .await
+            .unwrap();
+        repo.upsert_folder_stats("/other-root", "/tmp/dedup/day1", &stats(3, 300, 40))
+            .await
+            .unwrap();
+
+        let exact_root = repo.get_folder_stats_subtree("/tmp/dedup").await.unwrap();
+        assert_eq!(exact_root.len(), 2);
+        assert_eq!(exact_root["/tmp/dedup"], stats(1, 100, 10));
+        assert_eq!(exact_root["/tmp/dedup/day1"], stats(4, 400, 5));
+
+        // Without an exact root match, the newest updated_at row wins.
+        repo.upsert_folder_stats("/root-a", "/tmp/fallback", &stats(5, 500, 50))
+            .await
+            .unwrap();
+        repo.upsert_folder_stats("/root-b", "/tmp/fallback", &stats(6, 600, 60))
+            .await
+            .unwrap();
+        repo.upsert_folder_stats("/root-a", "/tmp/fallback/day1", &stats(7, 700, 70))
+            .await
+            .unwrap();
+        repo.upsert_folder_stats("/root-b", "/tmp/fallback/day1", &stats(8, 800, 80))
+            .await
+            .unwrap();
+
+        let fallback = repo
+            .get_folder_stats_subtree("/tmp/fallback")
+            .await
+            .unwrap();
+        assert_eq!(fallback.len(), 2);
+        assert_eq!(fallback["/tmp/fallback"], stats(6, 600, 60));
+        assert_eq!(fallback["/tmp/fallback/day1"], stats(8, 800, 80));
     }
 
     async fn photo_marks_row_count(pool: &SqlitePool) -> i64 {

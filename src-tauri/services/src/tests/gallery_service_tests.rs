@@ -1176,13 +1176,13 @@ async fn folder_tree_attaches_cached_stats_and_relative_paths() {
 
     let tree = service.get_folder_tree("/pics").await.unwrap();
 
-    assert_eq!(tree.stats, Some(stats(1, 100, 5)));
+    assert_eq!(tree.stats, Some(stats(15, 1500, 8)));
     assert_eq!(tree.relative_path.as_deref(), Some(""));
     assert_eq!(tree.children.len(), 2);
 
     let deep = &tree.children[0];
     assert_eq!(deep.name, "deep");
-    assert_eq!(deep.stats, Some(stats(2, 200, 6)));
+    assert_eq!(deep.stats, Some(stats(11, 1100, 8)));
     assert_eq!(deep.relative_path.as_deref(), Some("deep"));
     assert!(deep.has_children);
     assert!(deep.children.is_empty());
