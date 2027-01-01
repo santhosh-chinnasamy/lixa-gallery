@@ -4,6 +4,8 @@ import type { PhotoGroup } from './photoGroups';
 // the bundler and Svelte compiler resolve the same module either way.
 // @ts-ignore TS5097: allowImportingTsExtensions is not enabled in tsconfig.
 import { captureTimestampMs } from './photoGroups.ts';
+// @ts-ignore TS5097: allowImportingTsExtensions is not enabled in tsconfig.
+import { clampPanOffsets, zoomTowardPoint } from './viewerZoom.ts';
 
 export type CompareMode = 'compare' | 'duel' | 'fourup';
 
@@ -199,6 +201,62 @@ export function normalizedPanToOffset(
   const offsetY =
     maxY === 0 ? 0 : avoidNegativeZero(clamp(pan.y * maxY, -maxY, maxY));
   return { offsetX, offsetY };
+}
+
+export function zoomPanTowardPoint(
+  currentScale: number,
+  targetScale: number,
+  currentPan: NormalizedPan,
+  renderedW: number,
+  renderedH: number,
+  boxW: number,
+  boxH: number,
+  pointerRelX: number,
+  pointerRelY: number,
+): NormalizedPan {
+  if (
+    targetScale <= 1.001 ||
+    renderedW <= 0 ||
+    renderedH <= 0 ||
+    boxW <= 0 ||
+    boxH <= 0
+  ) {
+    return { x: 0, y: 0 };
+  }
+  const current = normalizedPanToOffset(
+    currentPan,
+    renderedW,
+    renderedH,
+    currentScale,
+    boxW,
+    boxH,
+  );
+  const moved = zoomTowardPoint(
+    currentScale,
+    targetScale,
+    current.offsetX,
+    current.offsetY,
+    pointerRelX,
+    pointerRelY,
+  );
+  const bounded = clampPanOffsets(
+    moved.offsetX,
+    moved.offsetY,
+    renderedW,
+    renderedH,
+    targetScale,
+    boxW,
+    boxH,
+  );
+  return offsetToNormalizedPan(
+    bounded.offsetX,
+    bounded.offsetY,
+    renderedW,
+    renderedH,
+    targetScale,
+    boxW,
+    boxH,
+  );
 }
 
 export function buildFourUpPage(
