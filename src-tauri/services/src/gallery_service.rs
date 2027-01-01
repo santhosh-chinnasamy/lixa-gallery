@@ -911,12 +911,12 @@ impl GalleryService {
 
         let mut summaries = Vec::with_capacity(unique_paths.len());
         for (path, exists) in unique_paths.into_iter().zip(exists) {
-            let stats = self
+            let subtree = self
                 .folder_stats_repo
-                .get_folder_stats_batch(&path, std::slice::from_ref(&path))
+                .get_folder_stats_subtree(&path)
                 .await
-                .unwrap_or_default()
-                .remove(&path);
+                .unwrap_or_default();
+            let (stats, subfolder_count) = rollup_folder_stats(&path, &subtree);
             let has_stats = stats.is_some();
             let stats = stats.unwrap_or_default();
             summaries.push(RecentFolderSummary {
@@ -928,6 +928,7 @@ impl GalleryService {
                 total_bytes: stats.total_bytes,
                 pair_count: stats.pair_count,
                 heic_count: stats.heic_count,
+                subfolder_count,
                 free_space_bytes: None,
                 free_space_label: None,
             });
@@ -981,17 +982,14 @@ impl GalleryService {
             });
         }
 
-        let mut paths = Vec::with_capacity(children.len() + 1);
-        paths.push(root.to_string());
-        paths.extend(children.iter().map(|child| child.path.clone()));
-        let mut stats_map = self
+        let stats_map = self
             .folder_stats_repo
-            .get_folder_stats_batch(root, &paths)
+            .get_folder_stats_subtree(root)
             .await
             .unwrap_or_default();
 
         for child in &mut children {
-            child.stats = stats_map.remove(&child.path);
+            child.stats = rollup_folder_stats(&child.path, &stats_map).0;
         }
 
         let has_children = !children.is_empty();
@@ -1000,7 +998,7 @@ impl GalleryService {
             path: root.to_string(),
             children,
             has_children,
-            stats: stats_map.remove(root),
+            stats: rollup_folder_stats(root, &stats_map).0,
             relative_path: Some(String::new()),
         })
     }
@@ -1042,6 +1040,58 @@ async fn materialize_inner(
         .batch_insert_photos(std::slice::from_ref(&metadata))
         .await?;
     Ok(metadata)
+}
+
+fn path_within_prefix(prefix: &str, path: &str) -> bool {
+    if prefix.is_empty() {
+        return true;
+    }
+    if path == prefix {
+        return true;
+    }
+    if prefix.ends_with('/') || prefix.ends_with('\\') {
+        return path.starts_with(prefix);
+    }
+    let sep = if prefix.contains('\\') && !prefix.contains('/') {
+        '\\'
+    } else {
+        '/'
+    };
+    path.strip_prefix(prefix)
+        .is_some_and(|rest| rest.starts_with(sep))
+}
+
+/// Roll cached direct folder stats up for `prefix` and every cached descendant
+/// under it. Each `folder_stats` row stores only direct photos, so summing the
+/// matched rows never double-counts. Returns `(None, 0)` when nothing matches.
+fn rollup_folder_stats(
+    prefix: &str,
+    entries: &HashMap<String, FolderStats>,
+) -> (Option<FolderStats>, u64) {
+    let mut rollup: Option<FolderStats> = None;
+    let mut subfolder_count = 0_u64;
+
+    for (path, stats) in entries {
+        if !path_within_prefix(prefix, path) {
+            continue;
+        }
+        if path != prefix && stats.frame_count > 0 {
+            subfolder_count += 1;
+        }
+        match &mut rollup {
+            Some(total) => {
+                total.frame_count += stats.frame_count;
+                total.file_count += stats.file_count;
+                total.total_bytes += stats.total_bytes;
+                total.pair_count += stats.pair_count;
+                total.heic_count += stats.heic_count;
+                total.updated_at = total.updated_at.max(stats.updated_at);
+            }
+            None => rollup = Some(stats.clone()),
+        }
+    }
+
+    (rollup, subfolder_count)
 }
 
 fn folder_stats_from_photos<'a>(photos: impl Iterator<Item = &'a PhotoMetadata>) -> FolderStats {
@@ -1243,24 +1293,64 @@ mod recent_folder_summary_tests {
         FakeBenchmarkLogger, FakeEventHub, FakeFileSystem, FakeFolderStatsRepository,
         FakeImageProcessor, FakePhotoRepository,
     };
-    use gallery_core::models::FolderStats;
+    use gallery_core::models::{FileMetadata, FolderStats};
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
 
-    fn service_with_stats(stats_repo: Arc<FakeFolderStatsRepository>) -> GalleryService {
+    fn service_with_stats_and_fs(
+        stats_repo: Arc<FakeFolderStatsRepository>,
+        fs: Arc<FakeFileSystem>,
+    ) -> GalleryService {
         GalleryService::new(
             Arc::new(FakePhotoRepository {
                 photos: Mutex::new(vec![]),
             }),
             stats_repo,
             Arc::new(FakeImageProcessor),
+            fs,
+            Arc::new(FakeBenchmarkLogger),
+            tokio::runtime::Handle::current(),
+            Arc::new(FakeEventHub),
+        )
+    }
+
+    fn service_with_stats(stats_repo: Arc<FakeFolderStatsRepository>) -> GalleryService {
+        service_with_stats_and_fs(
+            stats_repo,
             Arc::new(FakeFileSystem {
                 files: Mutex::new(vec![]),
                 copied: Mutex::new(vec![]),
             }),
-            Arc::new(FakeBenchmarkLogger),
-            tokio::runtime::Handle::current(),
-            Arc::new(FakeEventHub),
+        )
+    }
+
+    fn stats(
+        frame_count: u64,
+        file_count: u64,
+        total_bytes: u64,
+        pair_count: u64,
+        heic_count: u64,
+        updated_at: i64,
+    ) -> FolderStats {
+        FolderStats {
+            frame_count,
+            file_count,
+            total_bytes,
+            pair_count,
+            heic_count,
+            updated_at,
+        }
+    }
+
+    fn dir_entry(path: &str) -> (PathBuf, FileMetadata) {
+        (
+            PathBuf::from(path),
+            FileMetadata {
+                name: String::new(),
+                modified: 0,
+                created: 0,
+                size: 0,
+            },
         )
     }
 
@@ -1391,5 +1481,197 @@ mod recent_folder_summary_tests {
         // Free space is populated by the command layer, not the service.
         assert_eq!(summary.free_space_bytes, None);
         assert_eq!(summary.free_space_label, None);
+        assert_eq!(summary.subfolder_count, 0);
+    }
+
+    #[tokio::test]
+    async fn recent_summaries_roll_up_subfolders_for_parent_without_direct_photos() {
+        let stats_repo = Arc::new(FakeFolderStatsRepository::new());
+        let parent = "/photos/marriage".to_string();
+        let engagement = format!("{parent}/ENGAGEMENT");
+        let candid = format!("{parent}/CANDID");
+        {
+            let mut rows = stats_repo.rows.lock().unwrap();
+            rows.insert((parent.clone(), parent.clone()), stats(0, 0, 0, 0, 0, 10));
+            rows.insert((parent.clone(), engagement), stats(2, 3, 1_000, 1, 0, 20));
+            rows.insert((parent.clone(), candid), stats(4, 5, 2_000, 2, 1, 30));
+        }
+        let service = service_with_stats(stats_repo);
+
+        let summaries = service
+            .get_recent_folder_summaries(vec![parent.clone()])
+            .await
+            .unwrap();
+
+        assert_eq!(summaries.len(), 1);
+        let summary = &summaries[0];
+        assert_eq!(summary.path, parent);
+        assert!(summary.has_stats);
+        assert_eq!(summary.frame_count, 6);
+        assert_eq!(summary.file_count, 8);
+        assert_eq!(summary.total_bytes, 3_000);
+        assert_eq!(summary.pair_count, 3);
+        assert_eq!(summary.heic_count, 1);
+        assert_eq!(summary.subfolder_count, 2);
+    }
+
+    #[tokio::test]
+    async fn recent_summaries_keep_has_stats_for_visited_empty_folder() {
+        let stats_repo = Arc::new(FakeFolderStatsRepository::new());
+        let folder = "/photos/empty-shoot".to_string();
+        stats_repo
+            .rows
+            .lock()
+            .unwrap()
+            .insert((folder.clone(), folder.clone()), stats(0, 0, 0, 0, 0, 5));
+        let service = service_with_stats(stats_repo);
+
+        let summaries = service
+            .get_recent_folder_summaries(vec![folder.clone()])
+            .await
+            .unwrap();
+
+        assert_eq!(summaries.len(), 1);
+        let summary = &summaries[0];
+        assert_eq!(summary.path, folder);
+        assert!(summary.has_stats);
+        assert_eq!(summary.frame_count, 0);
+        assert_eq!(summary.file_count, 0);
+        assert_eq!(summary.total_bytes, 0);
+        assert_eq!(summary.subfolder_count, 0);
+    }
+
+    #[tokio::test]
+    async fn recent_summaries_exclude_sibling_prefix_from_rollup() {
+        let stats_repo = Arc::new(FakeFolderStatsRepository::new());
+        {
+            let mut rows = stats_repo.rows.lock().unwrap();
+            rows.insert(
+                ("/shoot".to_string(), "/shoot".to_string()),
+                stats(1, 1, 100, 0, 0, 10),
+            );
+            rows.insert(
+                ("/shoot".to_string(), "/shoot/sub".to_string()),
+                stats(2, 2, 200, 0, 0, 20),
+            );
+            rows.insert(
+                ("/shoot-2".to_string(), "/shoot-2".to_string()),
+                stats(5, 5, 500, 0, 0, 30),
+            );
+            rows.insert(
+                ("/shoot-2".to_string(), "/shoot-2/sub".to_string()),
+                stats(5, 5, 500, 0, 0, 40),
+            );
+        }
+        let service = service_with_stats(stats_repo);
+
+        let summaries = service
+            .get_recent_folder_summaries(vec!["/shoot".to_string()])
+            .await
+            .unwrap();
+
+        assert_eq!(summaries.len(), 1);
+        let summary = &summaries[0];
+        assert!(summary.has_stats);
+        assert_eq!(summary.frame_count, 3);
+        assert_eq!(summary.file_count, 3);
+        assert_eq!(summary.total_bytes, 300);
+        assert_eq!(summary.subfolder_count, 1);
+    }
+
+    #[tokio::test]
+    async fn recent_summaries_roll_up_multi_level_nesting_without_double_counting() {
+        let stats_repo = Arc::new(FakeFolderStatsRepository::new());
+        {
+            let mut rows = stats_repo.rows.lock().unwrap();
+            rows.insert(
+                ("/library".to_string(), "/library/marriage".to_string()),
+                stats(3, 4, 300, 1, 0, 10),
+            );
+            rows.insert(
+                ("/library".to_string(), "/library/marriage/DAY1".to_string()),
+                stats(5, 6, 500, 2, 1, 20),
+            );
+            rows.insert(
+                (
+                    "/library".to_string(),
+                    "/library/marriage/DAY1/RAW".to_string(),
+                ),
+                stats(7, 7, 700, 0, 0, 30),
+            );
+        }
+        let service = service_with_stats(stats_repo);
+
+        let summaries = service
+            .get_recent_folder_summaries(vec![
+                "/library/marriage".to_string(),
+                "/library/marriage/DAY1".to_string(),
+            ])
+            .await
+            .unwrap();
+
+        assert_eq!(summaries.len(), 2);
+        let marriage = &summaries[0];
+        assert!(marriage.has_stats);
+        assert_eq!(marriage.frame_count, 15);
+        assert_eq!(marriage.file_count, 17);
+        assert_eq!(marriage.total_bytes, 1_500);
+        assert_eq!(marriage.pair_count, 3);
+        assert_eq!(marriage.heic_count, 1);
+        assert_eq!(marriage.subfolder_count, 2);
+
+        let day1 = &summaries[1];
+        assert!(day1.has_stats);
+        assert_eq!(day1.frame_count, 12);
+        assert_eq!(day1.file_count, 13);
+        assert_eq!(day1.total_bytes, 1_200);
+        assert_eq!(day1.pair_count, 2);
+        assert_eq!(day1.heic_count, 1);
+        assert_eq!(day1.subfolder_count, 1);
+    }
+
+    #[tokio::test]
+    async fn folder_tree_attaches_rolled_up_stats_to_root_and_children() {
+        let stats_repo = Arc::new(FakeFolderStatsRepository::new());
+        {
+            let mut rows = stats_repo.rows.lock().unwrap();
+            rows.insert(
+                ("/tree".to_string(), "/tree".to_string()),
+                stats(1, 1, 100, 0, 0, 10),
+            );
+            rows.insert(
+                ("/tree".to_string(), "/tree/marriage".to_string()),
+                stats(0, 0, 0, 0, 0, 11),
+            );
+            rows.insert(
+                ("/tree".to_string(), "/tree/marriage/DAY1".to_string()),
+                stats(2, 2, 200, 0, 0, 12),
+            );
+            rows.insert(
+                ("/tree".to_string(), "/tree/marriage/DAY1/RAW".to_string()),
+                stats(3, 3, 300, 0, 0, 13),
+            );
+        }
+        let fs = Arc::new(FakeFileSystem {
+            files: Mutex::new(vec![
+                dir_entry("/tree"),
+                dir_entry("/tree/marriage"),
+                dir_entry("/tree/marriage/DAY1"),
+                dir_entry("/tree/marriage/DAY1/RAW"),
+            ]),
+            copied: Mutex::new(vec![]),
+        });
+        let service = service_with_stats_and_fs(stats_repo, fs);
+
+        let tree = service.get_folder_tree("/tree").await.unwrap();
+
+        assert_eq!(tree.stats, Some(stats(6, 6, 600, 0, 0, 13)));
+        assert_eq!(tree.children.len(), 1);
+        let marriage = &tree.children[0];
+        assert_eq!(marriage.name, "marriage");
+        assert_eq!(marriage.path, "/tree/marriage");
+        assert_eq!(marriage.stats, Some(stats(5, 5, 500, 0, 0, 13)));
+        assert!(marriage.has_children);
+        assert!(marriage.children.is_empty());
     }
 }

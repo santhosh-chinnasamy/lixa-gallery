@@ -553,6 +553,25 @@ impl gallery_core::repos::WorkspaceRepository for FakeWorkspaceRepository {
     }
 }
 
+fn path_within_prefix(prefix: &str, path: &str) -> bool {
+    if prefix.is_empty() {
+        return true;
+    }
+    if path == prefix {
+        return true;
+    }
+    if prefix.ends_with('/') || prefix.ends_with('\\') {
+        return path.starts_with(prefix);
+    }
+    let sep = if prefix.contains('\\') && !prefix.contains('/') {
+        '\\'
+    } else {
+        '/'
+    };
+    path.strip_prefix(prefix)
+        .is_some_and(|rest| rest.starts_with(sep))
+}
+
 pub struct FakeFolderStatsRepository {
     pub rows: Mutex<HashMap<(String, String), FolderStats>>,
 }
@@ -619,6 +638,40 @@ impl FolderStatsRepository for FakeFolderStatsRepository {
             }
         }
         Ok(result)
+    }
+
+    async fn get_folder_stats_subtree(
+        &self,
+        root_path: &str,
+    ) -> Result<HashMap<String, FolderStats>> {
+        let rows = self.rows.lock().unwrap();
+        let mut best: HashMap<String, (bool, i64, FolderStats)> = HashMap::new();
+        for ((row_root, folder_path), stats) in rows.iter() {
+            if !path_within_prefix(root_path, folder_path) {
+                continue;
+            }
+            let exact_root = row_root == root_path;
+            let replace = match best.get(folder_path) {
+                None => true,
+                Some((best_exact, best_updated_at, _)) => {
+                    if exact_root != *best_exact {
+                        exact_root
+                    } else {
+                        stats.updated_at > *best_updated_at
+                    }
+                }
+            };
+            if replace {
+                best.insert(
+                    folder_path.clone(),
+                    (exact_root, stats.updated_at, stats.clone()),
+                );
+            }
+        }
+        Ok(best
+            .into_iter()
+            .map(|(path, (_, _, stats))| (path, stats))
+            .collect())
     }
 }
 

@@ -90,6 +90,14 @@ pub trait FolderStatsRepository: Send + Sync {
         root_path: &str,
         folder_paths: &[String],
     ) -> Result<std::collections::HashMap<String, FolderStats>>;
+
+    /// Latest cached direct stats for `root_path` itself and every cached
+    /// descendant folder under `root_path` (exact directory-boundary match,
+    /// preferring rows written under `root_path` and then newest `updated_at`).
+    async fn get_folder_stats_subtree(
+        &self,
+        root_path: &str,
+    ) -> Result<std::collections::HashMap<String, FolderStats>>;
 }
 
 #[async_trait]
