@@ -9,6 +9,7 @@
     pageIsHttpOrigin,
   } from '$lib/protocolImage';
   import { cullFlags, gridFit } from '../stores/galleryStore';
+  import { openPhotoContextMenu } from '../stores/contextMenuStore';
   import { labelSwatchClass, photoMarks } from '../stores/photoMarksStore';
   import Filename from './Filename.svelte';
   import Flag from '@lucide/svelte/icons/flag';
@@ -37,6 +38,7 @@
     stackPickedCount = 0,
     stackRejectedCount = 0,
     onToggleStack = undefined,
+    contextSource = 'grid',
   }: {
     photo: PhotoMetadata;
     tabindex?: number;
@@ -51,6 +53,7 @@
     stackPickedCount?: number;
     stackRejectedCount?: number;
     onToggleStack?: (() => void) | undefined;
+    contextSource?: 'grid' | 'picks';
   } = $props();
 
   let flag = $derived<CullFlag>($cullFlags.get(photo.path) ?? 'unflagged');
@@ -178,7 +181,39 @@
     };
   });
 
-  const handleClick = () => handleImageClick(photo);
+  // WebKitGTK synthesizes a trailing click with button=0 and buttons=2 after
+  // a right-click contextmenu event; ignore it so opening the menu never
+  // opens the viewer underneath.
+  let suppressClickAfterContextMenu = false;
+
+  const handlePointerDown = (event: PointerEvent) => {
+    if (event.button === 0) suppressClickAfterContextMenu = false;
+  };
+
+  const handleClick = (event: MouseEvent) => {
+    if (
+      event.button !== 0 ||
+      (event.buttons & 2) !== 0 ||
+      suppressClickAfterContextMenu
+    ) {
+      suppressClickAfterContextMenu = false;
+      return;
+    }
+    handleImageClick(photo);
+  };
+
+  function handleContextMenu(event: MouseEvent) {
+    event.preventDefault();
+    event.stopPropagation();
+    suppressClickAfterContextMenu = true;
+    openPhotoContextMenu({
+      x: event.clientX,
+      y: event.clientY,
+      photo,
+      source: contextSource,
+      triggerEl: event.currentTarget as HTMLElement,
+    });
+  }
 
   const onBadgeClick = (event?: Event) => {
     if (event) event.stopPropagation();
@@ -220,7 +255,9 @@
   role="gridcell"
   aria-selected={isActive}
   aria-label={fileName}
+  onpointerdown={handlePointerDown}
   onclick={handleClick}
+  oncontextmenu={handleContextMenu}
 >
   <Card.Content class="relative overflow-hidden rounded-[11px] p-0">
     <div

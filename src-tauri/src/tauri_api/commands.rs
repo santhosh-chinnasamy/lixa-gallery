@@ -649,3 +649,133 @@ pub async fn get_photo_clipping_mask(
         .map_err(|err| err.to_string())?;
     Ok(tauri::ipc::Response::new(encode_clipping_mask_bytes(&mask)))
 }
+
+fn canonical_allowed_path(
+    path: &str,
+    allowed_roots: &[std::path::PathBuf],
+) -> Result<std::path::PathBuf, String> {
+    crate::asset_serve::validate_path_in_roots(std::path::Path::new(path), allowed_roots)
+        .map_err(|status| format!("File is not inside an allowed root ({status})"))
+}
+
+#[tauri::command]
+pub fn get_platform_capabilities() -> crate::desktop_actions::PlatformCapabilities {
+    crate::desktop_actions::platform_capabilities()
+}
+
+#[tauri::command]
+pub fn reveal_in_file_manager(state: State<'_, AppState>, path: String) -> Result<(), String> {
+    let canonical = canonical_allowed_path(&path, &state.allowed_roots_snapshot())?;
+    tauri_plugin_opener::reveal_item_in_dir(&canonical).map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+pub async fn set_as_wallpaper(state: State<'_, AppState>, path: String) -> Result<String, String> {
+    let canonical = canonical_allowed_path(&path, &state.allowed_roots_snapshot())?;
+    crate::desktop_actions::set_wallpaper(&canonical, &state.wallpaper_dir)
+        .await
+        .map(String::from)
+}
+
+#[tauri::command]
+pub async fn copy_image_to_clipboard(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<(), String> {
+    let canonical = canonical_allowed_path(&path, &state.allowed_roots_snapshot())?;
+    let clipboard = Arc::clone(&state.clipboard);
+    tokio::task::spawn_blocking(move || {
+        crate::desktop_actions::copy_image_to_clipboard(&clipboard, &canonical)
+    })
+    .await
+    .map_err(|err| format!("Clipboard task failed: {err}"))?
+}
+
+#[tauri::command]
+pub async fn copy_file_to_clipboard(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<(), String> {
+    let canonical = canonical_allowed_path(&path, &state.allowed_roots_snapshot())?;
+    let clipboard = Arc::clone(&state.clipboard);
+    tokio::task::spawn_blocking(move || {
+        crate::desktop_actions::copy_file_to_clipboard(&clipboard, &canonical)
+    })
+    .await
+    .map_err(|err| format!("Clipboard task failed: {err}"))?
+}
+
+#[tauri::command]
+pub async fn system_share_photo(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<String, String> {
+    let canonical = canonical_allowed_path(&path, &state.allowed_roots_snapshot())?;
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    {
+        use tauri::Manager;
+        use tauri_plugin_sharehub::SharehubExt;
+
+        let file_url = tauri::Url::from_file_path(&canonical)
+            .map_err(|_| "Could not build file URL".to_string())?
+            .to_string();
+        let title = canonical
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(str::to_string);
+        let app_handle = window.app_handle();
+        let result = app_handle
+            .share()
+            .share_file(
+                window.clone(),
+                file_url,
+                tauri_plugin_sharehub::ShareFileOptions {
+                    title,
+                    ..Default::default()
+                },
+            )
+            .await;
+        match result {
+            Ok(()) => Ok("shared".to_string()),
+            Err(tauri_plugin_sharehub::Error::ShareCancelled) => Ok("cancelled".to_string()),
+            Err(err) => Err(err.to_string()),
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = (window, canonical);
+        Err("System share is not supported on this platform.".to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::canonical_allowed_path;
+
+    #[test]
+    fn commands_reject_paths_outside_allowed_roots() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("root");
+        let outside = temp.path().join("outside");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let allowed_file = root.join("photo.jpg");
+        let outside_file = outside.join("secret.jpg");
+        std::fs::write(&allowed_file, b"image").unwrap();
+        std::fs::write(&outside_file, b"secret").unwrap();
+
+        let allowed =
+            canonical_allowed_path(allowed_file.to_str().unwrap(), std::slice::from_ref(&root))
+                .unwrap();
+        assert_eq!(allowed, std::fs::canonicalize(&allowed_file).unwrap());
+
+        let error =
+            canonical_allowed_path(outside_file.to_str().unwrap(), std::slice::from_ref(&root))
+                .unwrap_err();
+        assert!(
+            error.starts_with("File is not inside an allowed root ("),
+            "{error}"
+        );
+    }
+}

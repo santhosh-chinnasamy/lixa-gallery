@@ -27,6 +27,10 @@
   } from '$lib/shortcuts';
   import { labelSwatchClass, photoMarks } from '../stores/photoMarksStore';
   import {
+    openPhotoContextMenu,
+    photoContextMenu,
+  } from '../stores/contextMenuStore';
+  import {
     formatLabel,
     immediateViewerSrc,
     previewIsCached,
@@ -197,6 +201,7 @@
 
   let imageEl = $state<HTMLImageElement | null>(null);
   let containerEl = $state<HTMLDivElement | null>(null);
+  let infoPanelEl = $state<HTMLDivElement | null>(null);
   let containerWidth = $state(0);
   let containerHeight = $state(0);
 
@@ -314,6 +319,7 @@
   }
 
   function handleKeydown(event: KeyboardEvent) {
+    if ($photoContextMenu.open) return;
     if (compareOpen) return;
     if (!selectedImage || isSlideshowOpen) return;
     if (isTextEntry(event.target)) return;
@@ -676,9 +682,29 @@
     zoomTo(zoomScale - 0.5);
   }
 
+  function handleStageContextMenu(event: MouseEvent) {
+    if (!selectedImage) return;
+    // Right-clicks inside the slide-out Info Panel keep the native menu so
+    // EXIF text stays selectable/copyable.
+    if (event.target instanceof Node && infoPanelEl?.contains(event.target)) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    showUI = true;
+    clearTimeout(uiTimeoutRef);
+    openPhotoContextMenu({
+      x: event.clientX,
+      y: event.clientY,
+      photo: selectedImage,
+      source: 'modal',
+      triggerEl: containerEl,
+    });
+  }
+
   // Mouse Dragging handlers
   function handleMouseDown(e: MouseEvent) {
-    if (zoomScale <= 1.0) return;
+    if (e.button !== 0 || zoomScale <= 1.0) return;
     e.preventDefault();
     isDragging = true;
     startX = e.clientX - offsetX;
@@ -826,13 +852,19 @@
     clearTimeout(uiTimeoutRef);
     uiTimeoutRef = setTimeout(() => {
       // Don't auto-hide UI if zoomed in or dragging
-      if (zoomScale === 1.0 && !isDragging && !isTouchDragging) {
+      if (
+        zoomScale === 1.0 &&
+        !isDragging &&
+        !isTouchDragging &&
+        !($photoContextMenu.open && $photoContextMenu.source === 'modal')
+      ) {
         showUI = false;
       }
     }, 2500);
   }
 
   function handleMouseLeave() {
+    if ($photoContextMenu.open && $photoContextMenu.source === 'modal') return;
     clearTimeout(uiTimeoutRef);
     // Don't auto-hide UI if zoomed in
     if (zoomScale === 1.0) {
@@ -1156,6 +1188,15 @@
     setShortcutLayer('viewer', true);
     return () => setShortcutLayer('viewer', false);
   });
+
+  // Keep the viewer chrome visible while its context menu is open; the
+  // auto-hide timer must not strand the menu over a blank loupe.
+  $effect(() => {
+    if ($photoContextMenu.open && $photoContextMenu.source === 'modal') {
+      showUI = true;
+      clearTimeout(uiTimeoutRef);
+    }
+  });
 </script>
 
 <svelte:window
@@ -1201,9 +1242,11 @@
       <!-- Image container -->
       <div
         bind:this={containerEl}
+        tabindex="-1"
         bind:clientWidth={containerWidth}
         bind:clientHeight={containerHeight}
         onwheel={handleWheel}
+        oncontextmenu={handleStageContextMenu}
         ontouchstart={handleTouchStart}
         ontouchmove={handleTouchMove}
         ontouchend={handleTouchEnd}
@@ -1375,6 +1418,7 @@
 
         <!-- Info Panel Overlay -->
         <div
+          bind:this={infoPanelEl}
           class={`absolute bottom-0 right-0 top-0 z-30 w-72 transform overflow-y-auto border-l border-border bg-[var(--lx-bg-chrome)] p-6 text-sm text-[var(--lx-fg)] transition-transform duration-300 ease-in-out ${
             showInfo ? 'translate-x-0' : 'translate-x-full'
           }`}

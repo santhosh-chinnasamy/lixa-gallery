@@ -10,6 +10,8 @@ use gallery_core::work::StaleCheck;
 use image::{GenericImageView, ImageDecoder};
 use std::path::{Path, PathBuf};
 
+pub use image::DynamicImage;
+
 pub struct RayonImageProcessor;
 
 impl RayonImageProcessor {
@@ -282,6 +284,177 @@ fn open_oriented(path: &Path) -> std::result::Result<image::DynamicImage, String
     let mut image = image::DynamicImage::from_decoder(decoder).map_err(|err| err.to_string())?;
     image.apply_orientation(orientation);
     Ok(image)
+}
+
+/// Decode an image with EXIF orientation applied.
+///
+/// RAW files use their largest embedded JPEG preview, matching thumbnails and
+/// viewer previews; ordinary formats decode directly.
+pub fn load_oriented_image(source: &Path) -> Result<image::DynamicImage> {
+    if is_raw_path(source) {
+        let bytes = std::fs::read(source).map_err(GalleryError::Io)?;
+        let container_orientation = exif_info::parse_bytes(&bytes).orientation_value;
+        let jpeg = raw_preview::extract_largest_jpeg(&bytes).ok_or_else(|| {
+            GalleryError::Image(format!("No embedded JPEG preview in {}", source.display()))
+        })?;
+        raw_preview::orient_embedded_jpeg(&jpeg.bytes, container_orientation)
+            .map(|(image, _)| image)
+            .map_err(GalleryError::Image)
+    } else {
+        open_oriented(source).map_err(GalleryError::Image)
+    }
+}
+
+/// True only when the image is upright (`Orientation::NoTransforms`).
+///
+/// Any read or decode error returns `false` so callers that need to bake
+/// orientation take the safe re-encode path.
+pub fn image_orientation_is_normal(source: &Path) -> bool {
+    let Ok(reader) = image::ImageReader::open(source) else {
+        return false;
+    };
+    let Ok(reader) = reader.with_guessed_format() else {
+        return false;
+    };
+    let Ok(mut decoder) = reader.into_decoder() else {
+        return false;
+    };
+    matches!(
+        decoder.orientation(),
+        Ok(image::metadata::Orientation::NoTransforms)
+    )
+}
+
+/// Stable filename stem for a converted wallpaper copy.
+///
+/// The key includes the canonical source path plus its mtime and size, so an
+/// edited image gets a new name while repeat requests reuse the existing copy.
+pub fn wallpaper_file_stem(source: &Path, identity: ThumbnailIdentity) -> String {
+    let canonical = std::fs::canonicalize(source).unwrap_or_else(|_| source.to_path_buf());
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(b"lixa-gallery-wallpaper-v1\0");
+    hasher.update(canonical.as_os_str().as_encoded_bytes());
+    hasher.update(&identity.mtime_secs.to_le_bytes());
+    hasher.update(&identity.size.to_le_bytes());
+    hasher.finalize().to_hex().to_string()
+}
+
+/// Convert `source` into a wallpaper file under `wallpaper_dir`.
+///
+/// Orientation is baked into the pixels; images with alpha are written as PNG
+/// and everything else as high-quality JPEG. Writes go through a temp file and
+/// rename so wallpaper daemons never observe a partial file. Older copies are
+/// pruned so at most `max_saved` remain.
+pub fn prepare_wallpaper_file(
+    source: &Path,
+    wallpaper_dir: &Path,
+    max_saved: usize,
+) -> std::result::Result<PathBuf, String> {
+    std::fs::create_dir_all(wallpaper_dir).map_err(|err| {
+        format!(
+            "Could not create wallpaper directory {}: {err}",
+            wallpaper_dir.display()
+        )
+    })?;
+    let identity = ThumbnailIdentity::read(source)
+        .map_err(|err| format!("Could not read {}: {err}", source.display()))?;
+    let stem = wallpaper_file_stem(source, identity);
+    for extension in ["jpg", "png"] {
+        let existing = wallpaper_dir.join(format!("{stem}.{extension}"));
+        if is_non_empty_file(&existing) {
+            prune_wallpapers(wallpaper_dir, &existing, max_saved);
+            return Ok(existing);
+        }
+    }
+
+    let image = load_oriented_image(source).map_err(|err| err.to_string())?;
+    let extension = if image.color().has_alpha() {
+        "png"
+    } else {
+        "jpg"
+    };
+    let destination = wallpaper_dir.join(format!("{stem}.{extension}"));
+    let temp = temp_wallpaper_path(wallpaper_dir);
+    if let Err(err) = write_wallpaper_file(&image, &temp, extension) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(err);
+    }
+    if let Err(err) = std::fs::rename(&temp, &destination) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(format!(
+            "Could not finalize wallpaper file {}: {err}",
+            destination.display()
+        ));
+    }
+    prune_wallpapers(wallpaper_dir, &destination, max_saved);
+    Ok(destination)
+}
+
+fn is_non_empty_file(path: &Path) -> bool {
+    std::fs::metadata(path)
+        .map(|meta| meta.is_file() && meta.len() > 0)
+        .unwrap_or(false)
+}
+
+fn temp_wallpaper_path(wallpaper_dir: &Path) -> PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let sequence = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
+    wallpaper_dir.join(format!(".tmp-{}-{nanos}-{sequence}", std::process::id()))
+}
+
+fn write_wallpaper_file(
+    image: &image::DynamicImage,
+    path: &Path,
+    extension: &str,
+) -> std::result::Result<(), String> {
+    if extension == "png" {
+        return image
+            .save_with_format(path, image::ImageFormat::Png)
+            .map_err(|err| format!("Could not encode wallpaper PNG: {err}"));
+    }
+    let mut bytes = Vec::new();
+    let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 92);
+    image
+        .write_with_encoder(encoder)
+        .map_err(|err| format!("Could not encode wallpaper JPEG: {err}"))?;
+    std::fs::write(path, bytes).map_err(|err| format!("Could not write wallpaper file: {err}"))
+}
+
+fn prune_wallpapers(wallpaper_dir: &Path, keep: &Path, max_saved: usize) {
+    let Ok(entries) = std::fs::read_dir(wallpaper_dir) else {
+        return;
+    };
+    let mut others: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path == keep {
+            continue;
+        }
+        let is_file = entry
+            .file_type()
+            .map(|kind| kind.is_file())
+            .unwrap_or(false);
+        if !is_file {
+            continue;
+        }
+        let modified = entry
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .unwrap_or(std::time::UNIX_EPOCH);
+        others.push((modified, path));
+    }
+    others.sort_by_key(|entry| std::cmp::Reverse(entry.0));
+    let keep_others = max_saved.saturating_sub(1);
+    for (_, path) in others.into_iter().skip(keep_others) {
+        if let Err(err) = std::fs::remove_file(&path) {
+            log::warn!("Could not remove old wallpaper {}: {err}", path.display());
+        }
+    }
 }
 
 /// Decode only as much as needed for a grid thumb, then rotate the small bitmap.
@@ -957,5 +1130,58 @@ mod tests {
             "successful decode must remove the failure marker"
         );
         assert_eq!(webp_files(&cache).len(), 1);
+    }
+
+    #[test]
+    fn load_oriented_image_applies_exif_orientation() {
+        let root = tempfile::tempdir().unwrap();
+        let source = quadrants(64, 32);
+        let path = root.path().join("rotated.jpg");
+        write_oriented_jpeg(&path, &source, 6);
+
+        let loaded = load_oriented_image(&path).unwrap();
+        assert_eq!((loaded.width(), loaded.height()), (32, 64));
+        let expected = open_oriented(&path).unwrap();
+        assert_eq!(loaded.to_rgb8().into_raw(), expected.to_rgb8().into_raw());
+    }
+
+    #[test]
+    fn load_oriented_image_extracts_and_orients_raw_embedded_jpeg() {
+        let root = tempfile::tempdir().unwrap();
+        let jpeg = crate::test_fixtures::jpeg_with_shooting_exif(4, 2, 6);
+        let mut dng = b"DNG-FIXTURE\0".to_vec();
+        dng.extend_from_slice(&[0u8; 24]);
+        dng.extend_from_slice(&jpeg);
+        let path = root.path().join("IMG_0001.dng");
+        std::fs::write(&path, &dng).unwrap();
+
+        let loaded = load_oriented_image(&path).unwrap();
+        assert_eq!((loaded.width(), loaded.height()), (2, 4));
+
+        let missing = root.path().join("empty.dng");
+        std::fs::write(&missing, b"no embedded preview").unwrap();
+        assert!(matches!(
+            load_oriented_image(&missing),
+            Err(GalleryError::Image(_))
+        ));
+    }
+
+    #[test]
+    fn image_orientation_is_normal_only_for_upright_images() {
+        let root = tempfile::tempdir().unwrap();
+        let normal_jpeg = root.path().join("normal.jpg");
+        write_solid(&normal_jpeg, [10, 20, 30], 8);
+        assert!(image_orientation_is_normal(&normal_jpeg));
+
+        let normal_png = root.path().join("normal.png");
+        write_solid(&normal_png, [10, 20, 30], 8);
+        assert!(image_orientation_is_normal(&normal_png));
+
+        let rotated = root.path().join("rotated.jpg");
+        write_oriented_jpeg(&rotated, &quadrants(16, 8), 6);
+        assert!(!image_orientation_is_normal(&rotated));
+
+        let missing = root.path().join("missing.jpg");
+        assert!(!image_orientation_is_normal(&missing));
     }
 }

@@ -1091,6 +1091,7 @@
                 {#if photo && columnWidth > 0}
                   <ImageCard
                     {photo}
+                    contextSource={fromFavourites ? 'picks' : 'grid'}
                     tabindex={virtualItem.index === activeIndex ? 0 : -1}
                     isActive={virtualItem.index === activeIndex}
                     galleryIndex={virtualItem.index}

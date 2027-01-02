@@ -24,6 +24,10 @@ pub struct AppState {
     /// Live loopback media server handle, kept for the app lifetime so it shuts
     /// down cleanly when `AppState` is dropped.
     pub media_server: Arc<RwLock<Option<crate::media_server::MediaServerHandle>>>,
+    /// Directory holding converted wallpaper copies for non-direct formats.
+    pub wallpaper_dir: PathBuf,
+    /// Clipboard context kept alive so X11 selection ownership survives paste.
+    pub clipboard: crate::desktop_actions::SharedClipboard,
 }
 
 impl AppState {
