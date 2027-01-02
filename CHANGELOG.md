@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.10.0](https://github.com/santhosh-chinnasamy/lixa-gallery/compare/lixa-gallery-v0.9.0...lixa-gallery-v0.10.0) (2027-01-02)
+
+
+### Features
+
+* **export:** add pre-export destination free-space readout ([7bbc34d](https://github.com/santhosh-chinnasamy/lixa-gallery/commit/7bbc34d358ca57e0afa44319c88f59784acb7edc))
+* **histogram:** add ECharts histogram and clipping mask IPC ([#94](https://github.com/santhosh-chinnasamy/lixa-gallery/issues/94)) ([9bfb361](https://github.com/santhosh-chinnasamy/lixa-gallery/commit/9bfb361f4093d41e8d24ecc2e1025913f0aaba37))
+* **home:** add recent session summaries and disconnect re-probe ([#160](https://github.com/santhosh-chinnasamy/lixa-gallery/issues/160)) ([0bc8903](https://github.com/santhosh-chinnasamy/lixa-gallery/commit/0bc89039190630de9d40bf1f72ec999f81657d43))
+* **preferences:** retitle settings to Preferences with defaults ([#166](https://github.com/santhosh-chinnasamy/lixa-gallery/issues/166)) ([2447b93](https://github.com/santhosh-chinnasamy/lixa-gallery/commit/2447b93373018408c0e681a3f94ba5a7dddf31ae))
+* **rejects:** add recoverable Move Rejects modal UI ([#96](https://github.com/santhosh-chinnasamy/lixa-gallery/issues/96)) ([3ffa6b4](https://github.com/santhosh-chinnasamy/lixa-gallery/commit/3ffa6b45650713a3ca819dfb2e1be73308f4a24e))
+* **ui:** show subfolder counts, compact sizes, and short status path ([1c81253](https://github.com/santhosh-chinnasamy/lixa-gallery/commit/1c81253327374e9c833292974259e4337ac0508d))
+
+
+### Bug Fixes
+
+* **compare:** anchor Z, double-click, and wheel zoom to cursor ([f009b1b](https://github.com/santhosh-chinnasamy/lixa-gallery/commit/f009b1b291b9493c1964d225edbd3688139e5ee8))
+* **e2e:** fix spec-acceptance sequencing, subpixel, and diagnostics ([d8a48f3](https://github.com/santhosh-chinnasamy/lixa-gallery/commit/d8a48f3da870d53705b52b2b2690d84d952a9f4c))
+* **stats:** roll up subtree folder_stats for parents and folder tree ([8509eb1](https://github.com/santhosh-chinnasamy/lixa-gallery/commit/8509eb1a743683ed411742d0f2ed1d102dcfe4e3))
+* **ui:** fix dialog overflow, light accent contrast, and Offline dupe ([364a329](https://github.com/santhosh-chinnasamy/lixa-gallery/commit/364a3298a9586f190262f1a5487e55c1279bd9a7))
+
 ## [0.9.0](https://github.com/santhosh-chinnasamy/lixa-gallery/compare/lixa-gallery-v0.8.0...lixa-gallery-v0.9.0) (2026-12-31)
 
 
