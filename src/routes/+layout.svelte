@@ -11,6 +11,8 @@
   import { initLogger } from '$lib/logger';
   import { probe } from '$lib/debugProbe';
   import ErrorToast from '../components/common/ErrorToast.svelte';
+  import PhotoContextMenu from '../components/PhotoContextMenu.svelte';
+  import { initPlatformCapabilities } from '../stores/contextMenuStore';
   import { initTheme } from '../stores/themeStore';
   import {
     cullFlags,
@@ -70,6 +72,7 @@
       }
     });
     const cleanupTheme = initTheme();
+    void initPlatformCapabilities();
     return () => {
       cancelled = true;
       cleanupTheme();
@@ -151,5 +154,6 @@
       </div>
     </main>
     <ErrorToast />
+    <PhotoContextMenu />
   </div>
 </Sidebar.Provider>

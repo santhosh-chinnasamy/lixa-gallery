@@ -4,6 +4,7 @@ use percent_encoding::percent_decode_str;
 use tauri::Manager;
 
 pub mod asset_serve;
+pub mod desktop_actions;
 pub mod logging;
 pub mod media_server;
 pub mod tauri_api;
@@ -132,11 +133,14 @@ pub fn run() {
         default_hook(panic_info);
     }));
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_log::Builder::new().skip_logger().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_window_state::Builder::default().build())
+        .plugin(tauri_plugin_window_state::Builder::default().build());
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    let builder = builder.plugin(tauri_plugin_sharehub::init());
+    builder
         .register_asynchronous_uri_scheme_protocol(
             "lixa-thumbnail",
             move |ctx, request, responder| {
@@ -286,7 +290,13 @@ pub fn run() {
             commands::export_folder_xmp,
             commands::get_folder_hashes,
             commands::get_photo_histogram,
-            commands::get_photo_clipping_mask
+            commands::get_photo_clipping_mask,
+            commands::get_platform_capabilities,
+            commands::reveal_in_file_manager,
+            commands::set_as_wallpaper,
+            commands::copy_image_to_clipboard,
+            commands::copy_file_to_clipboard,
+            commands::system_share_photo
         ])
         .setup(|app| {
             let app_handle = app.handle().clone();
@@ -297,6 +307,7 @@ pub fn run() {
                 .path()
                 .app_data_dir()
                 .expect("failed to get data_dir");
+            let wallpaper_dir = app_data_dir.join("wallpapers");
             let pkg_name = env!("CARGO_PKG_NAME");
 
             let mut thumbnail_path = app_data_dir.clone();
@@ -406,6 +417,8 @@ pub fn run() {
                     export_cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
                     allowed_roots: std::sync::Arc::clone(&allowed_roots),
                     media_server: std::sync::Arc::clone(&media_server_handle),
+                    wallpaper_dir,
+                    clipboard: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 });
 
                 let media_generator = std::sync::Arc::new(TauriMediaGenerator {

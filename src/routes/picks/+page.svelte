@@ -818,6 +818,7 @@
                       {#each group.photos as photo (photo.path)}
                         <ImageCard
                           {photo}
+                          contextSource="picks"
                           isActive={photo.path ===
                             effectiveActiveGroupPhotoPath}
                           tabindex={photo.path === effectiveActiveGroupPhotoPath

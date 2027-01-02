@@ -32,9 +32,18 @@ percent-encoding = "2.3"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 dirs = "6"
 tauri-plugin-window-state = "2.4"
+wallpaper = "3.2"
+clipboard-rs = { version = "0.3", features = ["image", "wayland"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ashpd = { version = "0.11", default-features = false, features = ["tokio"] }
+
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+tauri-plugin-sharehub = "0.1"
 
 [dev-dependencies]
 tempfile = "3"
+image = { version = "0.25.6", default-features = false, features = ["jpeg", "png", "tiff", "webp"] }
 
 [workspace]
 members = [
